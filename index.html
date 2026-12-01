@@ -1,0 +1,1926 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SHINOBI 3D · Experiencia NUI</title>
+
+  <!-- Tipografías: Rajdhani (títulos), Inter (texto), Noto Serif JP (kanji decorativos) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Rajdhani:wght@500;600;700&family=Noto+Serif+JP:wght@700&display=swap" rel="stylesheet">
+
+  <!-- Registro de errores: si algo falla al arrancar, se muestra en pantalla (panel de diagnóstico) -->
+  <script>
+    window.__errores = [];
+    window.addEventListener('error', (e) => window.__errores.push((e.message || 'Error') + (e.filename ? ' — ' + e.filename.split('/').pop() + ':' + e.lineno : '')));
+    window.addEventListener('unhandledrejection', (e) => window.__errores.push('Promesa: ' + (e.reason && e.reason.message || e.reason)));
+  </script>
+
+  <!-- A-Frame 1.6.0 (incluye three.js r164) desde jsdelivr, con dos CDNs de respaldo.
+       MediaPipe se carga más abajo, solo al activar la cámara. -->
+  <script src="https://cdn.jsdelivr.net/npm/aframe@1.6.0/dist/aframe-v1.6.0.min.js"></script>
+  <script>window.AFRAME || document.write('<script src="https://aframe.io/releases/1.6.0/aframe.min.js"><\/script>');</script>
+  <script>window.AFRAME || document.write('<script src="https://unpkg.com/aframe@1.6.0/dist/aframe-v1.6.0.min.js"><\/script>');</script>
+
+  <style>
+    /* =====================================================================
+       INTERFAZ HTML SUPERPUESTA (HUD)
+       ===================================================================== */
+    :root {
+      --rojo: #ff2b2b;
+      --rojo-2: #ff6a3d;
+      --tinta: #f4ecec;
+      --tenue: #a89292;
+      --vidrio: rgba(14, 6, 7, 0.84);
+      --borde: rgba(255, 70, 70, 0.16);
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; height: 100%; overflow: hidden; background: #000;
+      font-family: 'Inter', system-ui, sans-serif; color: var(--tinta);
+    }
+    body.sobre-objeto canvas { cursor: pointer !important; }
+
+    #hud { position: fixed; inset: 0; z-index: 10; pointer-events: none; }
+
+    /* Viñeta cinematográfica + líneas de escaneo muy sutiles */
+    .vineta {
+      position: absolute; inset: 0;
+      background:
+        radial-gradient(ellipse at 50% 46%, transparent 42%, rgba(0,0,0,.5) 78%, rgba(0,0,0,.88) 100%),
+        repeating-linear-gradient(0deg, rgba(255,255,255,.016) 0 1px, transparent 1px 3px);
+    }
+
+    .panel {
+      pointer-events: auto;
+      background: var(--vidrio);
+      border: 1px solid var(--borde);
+      border-radius: 16px;
+      box-shadow: 0 12px 40px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.04);
+      transition: border-color .4s, box-shadow .4s;
+    }
+    body.energia .panel { border-color: rgba(255, 60, 60, .42); box-shadow: 0 12px 40px rgba(0,0,0,.45), 0 0 26px rgba(255, 20, 20, .18); }
+
+    .etq {
+      font-family: 'Rajdhani', sans-serif; font-weight: 600; font-size: 11px;
+      letter-spacing: .22em; text-transform: uppercase; color: var(--tenue);
+    }
+    kbd {
+      font-family: 'Rajdhani', sans-serif; font-weight: 700; font-size: 12px;
+      min-width: 22px; height: 22px; padding: 0 6px; display: inline-grid; place-items: center;
+      border-radius: 6px; border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.05); color: var(--tinta);
+    }
+
+    /* --- Marca (arriba izquierda) --- */
+    .marca { position: absolute; top: 24px; left: 24px; display: flex; gap: 14px; align-items: center; padding: 14px 22px 14px 14px; }
+    .sello-logo {
+      width: 50px; height: 50px; border-radius: 50%; display: grid; place-items: center; flex: none;
+      font-family: 'Noto Serif JP', 'Hiragino Mincho ProN', serif; font-size: 24px; color: #fff;
+      background: radial-gradient(circle at 35% 30%, #ff5040, #a00808 60%, #3d0000);
+      box-shadow: 0 0 26px rgba(255, 30, 30, .55);
+    }
+    .marca h1 { font-family: 'Rajdhani', sans-serif; font-weight: 700; font-size: 30px; letter-spacing: .3em; margin: 0; line-height: 1; }
+    .marca h1 span { color: var(--rojo); }
+    .marca p { margin: 7px 0 0; font-size: 12.5px; color: var(--tenue); }
+
+    /* --- Panel de cámara (arriba derecha) --- */
+    .camara { position: absolute; top: 24px; right: 24px; width: 284px; padding: 14px; display: grid; gap: 12px; }
+    .estado-camara { display: flex; align-items: center; gap: 9px; font-size: 13px; font-weight: 500; }
+    .estado-camara .punto { width: 9px; height: 9px; border-radius: 50%; background: #666; flex: none; }
+    .estado-camara[data-estado="cargando"] .punto { background: #ffb020; animation: latido 1s infinite; }
+    .estado-camara[data-estado="on"] .punto { background: #3ddc84; box-shadow: 0 0 10px #3ddc84; }
+    .estado-camara[data-estado="mano"] .punto { background: var(--rojo); box-shadow: 0 0 12px var(--rojo); animation: latido .9s infinite; }
+    .estado-camara[data-estado="error"] .punto { background: var(--rojo); }
+    @keyframes latido { 50% { opacity: .35; } }
+
+    .preview { position: relative; aspect-ratio: 4 / 3; border-radius: 10px; overflow: hidden; background: #080303; border: 1px solid rgba(255,255,255,.06); }
+    .preview video, .preview canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+    .preview video { opacity: .7; }
+    .preview-vacio { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; font-size: 13px; color: var(--tenue); line-height: 1.5; }
+    .preview-vacio small { font-size: 11.5px; opacity: .8; }
+    .preview.activa .preview-vacio { display: none; }
+
+    .gesto-actual { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+    .gesto-actual #gesto-conf { white-space: nowrap; }
+    .gesto-actual strong { white-space: nowrap; font-family: 'Rajdhani', sans-serif; font-size: 19px; font-weight: 700; letter-spacing: .04em; }
+    .gesto-actual #gesto-conf { margin-left: auto; font-size: 12px; color: var(--tenue); font-variant-numeric: tabular-nums; }
+
+    .mano2 { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--tenue); transition: color .25s; }
+    .mano2 .punto { width: 7px; height: 7px; border-radius: 50%; background: #555; transition: background .25s, box-shadow .25s; }
+    .mano2.encendida { color: #ffd98a; }
+    .mano2.encendida .punto { background: #ffc861; box-shadow: 0 0 10px #ffc861; }
+    .botones { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+    .btn {
+      font: 600 13px 'Inter', sans-serif; color: var(--tinta); cursor: pointer;
+      padding: 10px 14px; border-radius: 10px; border: 1px solid rgba(255,255,255,.12); background: rgba(255,255,255,.04);
+      transition: background .2s, border-color .2s, transform .1s;
+    }
+    .btn:hover { background: rgba(255,255,255,.09); }
+    .btn:active { transform: scale(.97); }
+    .btn.primario { background: linear-gradient(180deg, #e01b1b, #9c0a0a); border-color: rgba(255,90,90,.5); box-shadow: 0 4px 18px rgba(255,20,20,.3); }
+    .btn.primario:hover { background: linear-gradient(180deg, #f22626, #b10d0d); }
+    .btn:disabled { opacity: .6; cursor: progress; }
+
+    /* --- Objeto activo (abajo izquierda) --- */
+    .activo { position: absolute; left: 24px; bottom: 24px; width: 264px; padding: 16px; display: grid; gap: 12px; }
+    .activo-fila { display: flex; align-items: center; gap: 14px; }
+    .activo .kanji {
+      font-family: 'Noto Serif JP', 'Hiragino Mincho ProN', serif; font-size: 28px; color: var(--rojo);
+      text-shadow: 0 0 18px rgba(255, 30, 30, .6); min-width: 52px; text-align: center;
+    }
+    .activo strong { display: block; font-family: 'Rajdhani', sans-serif; font-size: 22px; letter-spacing: .06em; }
+    .activo small { display: block; font-size: 12px; color: var(--tenue); margin-top: 2px; }
+    .chakra { display: grid; gap: 6px; }
+    .barra { height: 4px; border-radius: 4px; background: rgba(255,255,255,.07); overflow: hidden; }
+    .barra i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #a00, var(--rojo), var(--rojo-2)); box-shadow: 0 0 10px var(--rojo); }
+
+    /* --- Tarjetas de gestos (abajo centro) --- */
+    .gestos { position: absolute; left: 50%; bottom: 24px; transform: translateX(-50%); display: flex; gap: 12px; }
+    .gesto {
+      position: relative; overflow: hidden; width: 206px; padding: 12px 14px; cursor: pointer;
+      display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px; text-align: left;
+      color: var(--tinta); font: inherit;
+    }
+    .gesto:hover { border-color: rgba(255, 80, 80, .35); }
+    .gesto .icono { font-size: 28px; line-height: 1; filter: drop-shadow(0 0 8px rgba(255,40,40,.35)); }
+    .gesto strong { display: block; font-family: 'Rajdhani', sans-serif; font-size: 16px; letter-spacing: .04em; }
+    .gesto small { display: block; font-size: 11.5px; color: var(--tenue); margin-top: 1px; }
+    .gesto .progreso { position: absolute; left: 0; bottom: 0; height: 2px; width: 0; background: linear-gradient(90deg, var(--rojo), var(--rojo-2)); transition: width .12s linear; }
+    .gesto.activo { border-color: rgba(255, 60, 60, .65); box-shadow: 0 0 0 1px rgba(255,60,60,.25), 0 0 30px rgba(255,30,30,.35); }
+    .gesto.disparado { animation: destello .6s ease-out; }
+    @keyframes destello { 0% { background: rgba(255, 40, 40, .45); } 100% { background: var(--vidrio); } }
+
+    .ayuda { position: absolute; left: 50%; bottom: 104px; transform: translateX(-50%); margin: 0; font-size: 12px; color: var(--tenue); white-space: nowrap; display: flex; gap: 8px; align-items: center; }
+
+    /* --- Avisos (arriba centro) --- */
+    .toast {
+      position: absolute; top: 30px; left: 50%; transform: translate(-50%, -14px); opacity: 0;
+      padding: 10px 18px; border-radius: 999px; font: 600 13px 'Inter', sans-serif; letter-spacing: .02em; white-space: nowrap;
+      background: rgba(20, 4, 5, .78); border: 1px solid rgba(255, 70, 70, .45); box-shadow: 0 0 30px rgba(255, 20, 20, .3);
+      transition: opacity .3s, transform .3s;
+    }
+    .toast.visible { opacity: 1; transform: translate(-50%, 0); }
+
+    /* --- Panel de diagnóstico (solo aparece si la escena no arranca) --- */
+    .diagnostico {
+      position: fixed; inset: 0; z-index: 50; display: none; place-items: center; padding: 24px;
+      background: rgba(0, 0, 0, .7);
+    }
+    .diagnostico.visible { display: grid; }
+    .diagnostico .caja { max-width: 560px; padding: 24px 26px; display: grid; gap: 12px; font-size: 14px; line-height: 1.55; }
+    .diagnostico h2 { margin: 0; font-family: 'Rajdhani', sans-serif; font-size: 22px; letter-spacing: .06em; color: var(--rojo); }
+    .diagnostico ol { margin: 0; padding-left: 20px; }
+    .diagnostico code { font-size: 12.5px; background: rgba(255,255,255,.07); padding: 1px 6px; border-radius: 5px; }
+    .diagnostico pre { margin: 0; max-height: 140px; overflow: auto; font-size: 11.5px; color: #ffb3b3; background: rgba(0,0,0,.4); padding: 10px; border-radius: 8px; white-space: pre-wrap; }
+
+    @media (max-width: 1260px) {
+      .gesto { width: 172px; }
+      .gesto small { display: none; }
+      .activo { bottom: 110px; }
+    }
+    @media (max-width: 760px) {
+      .marca p, .ayuda, .activo { display: none; }
+      .marca { top: 12px; left: 12px; }
+      .camara { top: 96px; right: 12px; width: 190px; }
+      .gestos { gap: 6px; }
+      .gesto { width: auto; grid-template-columns: auto auto; }
+      .gesto kbd { display: none; }
+    }
+  </style>
+
+  <script>
+  /* =======================================================================
+     FASES 1-3 · COMPONENTES DE A-FRAME
+     Todo se construye con geometría y texturas procedurales (sin modelos
+     externos). Cada componente es una pieza reutilizable con init() y tick().
+     ======================================================================= */
+  const T3 = AFRAME.THREE;
+
+  /* ---------- Texturas procedurales dibujadas en un <canvas> ---------- */
+  const Tex = (() => {
+    const cache = {};
+    const memo = (k, fn) => cache[k] || (cache[k] = fn());
+    function lienzo(w, h, dibujar) {
+      const c = document.createElement('canvas');
+      c.width = w; c.height = h;
+      dibujar(c.getContext('2d'), w, h);
+      return c;
+    }
+    function textura(c) {
+      const t = new T3.CanvasTexture(c);
+      t.colorSpace = T3.SRGBColorSpace;
+      return t;
+    }
+    const KANJI_FONT = '"Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", serif';
+
+    return {
+      // Halo radial blanco → transparente (se tiñe con el color del material)
+      brillo: () => memo('brillo', () => textura(lienzo(256, 256, (g, w) => {
+        const r = g.createRadialGradient(w / 2, w / 2, 0, w / 2, w / 2, w / 2);
+        r.addColorStop(0, 'rgba(255,255,255,1)');
+        r.addColorStop(0.15, 'rgba(255,255,255,0.7)');
+        r.addColorStop(0.45, 'rgba(255,255,255,0.16)');
+        r.addColorStop(1, 'rgba(255,255,255,0)');
+        g.fillStyle = r; g.fillRect(0, 0, w, w);
+      }))),
+
+      // Punto suave para partículas
+      punto: () => memo('punto', () => textura(lienzo(64, 64, (g, w) => {
+        const r = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+        r.addColorStop(0, 'rgba(255,255,255,1)');
+        r.addColorStop(0.35, 'rgba(255,255,255,0.55)');
+        r.addColorStop(1, 'rgba(255,255,255,0)');
+        g.fillStyle = r; g.fillRect(0, 0, w, w);
+      }))),
+
+      // Sello ninja del suelo: círculos, hexagrama y los nueve kanji del kuji-in
+      sello: () => memo('sello', () => textura(lienzo(1024, 1024, (g, w) => {
+        g.translate(w / 2, w / 2);
+        g.strokeStyle = g.fillStyle = '#ff2b2b';
+        g.shadowColor = '#ff0000'; g.shadowBlur = 16;
+        g.textAlign = 'center'; g.textBaseline = 'middle';
+        const circulo = (r, lw) => { g.lineWidth = lw; g.beginPath(); g.arc(0, 0, r, 0, Math.PI * 2); g.stroke(); };
+        circulo(494, 6); circulo(470, 2);
+        for (let i = 0; i < 72; i++) {
+          const a = i / 72 * Math.PI * 2, r1 = i % 6 === 0 ? 436 : 452;
+          g.lineWidth = i % 6 === 0 ? 4 : 2;
+          g.beginPath(); g.moveTo(Math.cos(a) * r1, Math.sin(a) * r1); g.lineTo(Math.cos(a) * 470, Math.sin(a) * 470); g.stroke();
+        }
+        const kanji = '臨兵闘者皆陣烈在前';
+        g.font = `700 58px ${KANJI_FONT}`;
+        for (let i = 0; i < kanji.length; i++) {
+          g.save(); g.rotate(i / kanji.length * Math.PI * 2); g.fillText(kanji[i], 0, -382); g.restore();
+        }
+        circulo(330, 5);
+        g.lineWidth = 4;
+        for (let k = 0; k < 2; k++) {
+          g.beginPath();
+          for (let i = 0; i <= 3; i++) {
+            const a = i / 3 * Math.PI * 2 + k * Math.PI / 3 - Math.PI / 2;
+            i ? g.lineTo(Math.cos(a) * 318, Math.sin(a) * 318) : g.moveTo(Math.cos(a) * 318, Math.sin(a) * 318);
+          }
+          g.stroke();
+        }
+        circulo(158, 3); circulo(146, 1.5);
+        g.font = `700 190px ${KANJI_FONT}`;
+        g.fillText('忍', 0, 8);
+      }))),
+
+      // Cielo nocturno: degradado vertical con horizonte rojo y estrellas tenues
+      cielo: () => memo('cielo', () => textura(lienzo(2048, 1024, (g, w, h) => {
+        const d = g.createLinearGradient(0, 0, 0, h);
+        d.addColorStop(0, '#000000'); d.addColorStop(0.36, '#040001'); d.addColorStop(0.47, '#1a0204');
+        d.addColorStop(0.5, '#300509'); d.addColorStop(0.54, '#100102'); d.addColorStop(0.62, '#030000'); d.addColorStop(1, '#000000');
+        g.fillStyle = d; g.fillRect(0, 0, w, h);
+        for (let i = 0; i < 520; i++) {
+          g.fillStyle = `rgba(255, ${170 + Math.random() * 80 | 0}, ${150 + Math.random() * 80 | 0}, ${0.15 + Math.random() * 0.6})`;
+          g.beginPath(); g.arc(Math.random() * w, Math.random() * h * 0.44, 0.4 + Math.random() * 1.3, 0, Math.PI * 2); g.fill();
+        }
+      }))),
+
+      // Superficie de la luna roja con cráteres
+      luna: () => memo('luna', () => textura(lienzo(512, 256, (g, w, h) => {
+        g.fillStyle = '#ff4b2b'; g.fillRect(0, 0, w, h);
+        for (let i = 0; i < 90; i++) {
+          g.fillStyle = `rgba(110, 8, 0, ${0.08 + Math.random() * 0.22})`;
+          g.beginPath(); g.ellipse(Math.random() * w, Math.random() * h, 4 + Math.random() * 26, 3 + Math.random() * 16, 0, 0, Math.PI * 2); g.fill();
+        }
+      }))),
+
+      // Mapa de entorno: "focos" que se reflejan en el metal de la katana
+      entorno: () => memo('entorno', () => {
+        const t = textura(lienzo(1024, 512, (g, w, h) => {
+          g.fillStyle = '#060203'; g.fillRect(0, 0, w, h);
+          const d = g.createLinearGradient(0, h * 0.4, 0, h * 0.62);
+          d.addColorStop(0, 'rgba(90,0,0,0)'); d.addColorStop(0.5, 'rgba(120,8,4,0.9)'); d.addColorStop(1, 'rgba(90,0,0,0)');
+          g.fillStyle = d; g.fillRect(0, h * 0.4, w, h * 0.22);
+          g.fillStyle = '#ffffff'; g.fillRect(380, 34, 260, 64);
+          g.fillStyle = '#ff2a1a'; g.fillRect(60, 170, 70, 160); g.fillRect(880, 160, 60, 170);
+          g.fillStyle = '#ffb08a'; g.fillRect(700, 92, 120, 36);
+        }));
+        t.mapping = T3.EquirectangularReflectionMapping;
+        return t;
+      })
+    };
+  })();
+
+  /* ---------- Calidad adaptativa ----------
+     En pantallas Retina el navegador pide 2× píxeles (4 veces más trabajo).
+     Limitamos la densidad a 1.25 y, si los FPS bajan de 50 de forma sostenida,
+     la reducimos por pasos hasta 1. Así va fluido en cualquier equipo. */
+  AFRAME.registerComponent('calidad-adaptativa', {
+    schema: { max: { default: 1.25 }, min: { default: 1 }, fpsMinimos: { default: 52 } },
+    init() {
+      this.pr = Math.min(window.devicePixelRatio || 1, this.data.max);
+      this.fps = 60; this.frames = 0; this.t0 = 0; this.malos = 0;
+      this.aplicar = () => { this.el.renderer.setPixelRatio(this.pr); this.el.resize(); };
+      if (this.el.renderer) this.aplicar();
+      else this.el.addEventListener('renderstart', this.aplicar);
+    },
+    tick(t) {
+      if (!this.t0) { this.t0 = t; return; }
+      this.frames++;
+      const lapso = t - this.t0;
+      if (lapso < 2000) return;
+      if (lapso > 4000) { this.t0 = t; this.frames = 0; return; }   // pestaña en segundo plano: no medir
+      this.fps = this.frames * 1000 / lapso;
+      this.frames = 0; this.t0 = t;
+      if (this.fps < this.data.fpsMinimos && this.pr > this.data.min) {
+        if (++this.malos >= 2) {
+          this.pr = Math.max(this.data.min, this.pr - 0.25);
+          this.aplicar();
+          this.malos = 0;
+          console.info(`[Shinobi] ${this.fps.toFixed(0)} fps → densidad de píxeles ${this.pr}`);
+        }
+      } else this.malos = 0;
+    }
+  });
+
+  /* ---------- Entorno: reflejos para materiales metálicos ---------- */
+  AFRAME.registerComponent('entorno-shinobi', {
+    init() { this.el.object3D.environment = Tex.entorno(); }
+  });
+
+  /* ---------- Cielo procedural (esfera invertida) ---------- */
+  AFRAME.registerComponent('cielo-procedural', {
+    init() {
+      const mat = new T3.MeshBasicMaterial({ map: Tex.cielo(), side: T3.BackSide, fog: false, depthWrite: false });
+      this.el.setObject3D('mesh', new T3.Mesh(new T3.SphereGeometry(90, 48, 24), mat));
+    }
+  });
+
+  /* ---------- Suelo: el brillo rojo bajo el objeto va pintado en la textura ----------
+     Un material sin iluminación (MeshBasicMaterial) es mucho más barato que uno PBR
+     y el suelo ocupa media pantalla: es de lo que más rendimiento ahorra. */
+  AFRAME.registerComponent('suelo-procedural', {
+    init() {
+      const c = document.createElement('canvas');
+      c.width = c.height = 1024;
+      const g = c.getContext('2d');
+      g.fillStyle = '#0a0304'; g.fillRect(0, 0, 1024, 1024);
+      // Centro del brillo: bajo el objeto (z = -3.2) → v = 0.5 + 3.2/90
+      const cx = 512, cy = (1 - (0.5 + 3.2 / 90)) * 1024;
+      const r = g.createRadialGradient(cx, cy, 0, cx, cy, 150);
+      r.addColorStop(0, 'rgba(120, 14, 12, 1)');
+      r.addColorStop(0.35, 'rgba(70, 8, 8, 0.85)');
+      r.addColorStop(1, 'rgba(10, 3, 4, 0)');
+      g.fillStyle = r; g.fillRect(0, 0, 1024, 1024);
+      const tex = new T3.CanvasTexture(c);
+      tex.colorSpace = T3.SRGBColorSpace;
+      const suelo = new T3.Mesh(new T3.CircleGeometry(45, 64), new T3.MeshBasicMaterial({ map: tex }));
+      suelo.rotation.x = -Math.PI / 2;
+      this.el.setObject3D('mesh', suelo);
+    }
+  });
+
+  /* ---------- Luna roja con halo ---------- */
+  AFRAME.registerComponent('luna-roja', {
+    init() {
+      const g = new T3.Group();
+      g.add(new T3.Mesh(new T3.SphereGeometry(5, 48, 24), new T3.MeshBasicMaterial({ map: Tex.luna(), fog: false })));
+      const halo = new T3.Sprite(new T3.SpriteMaterial({
+        map: Tex.brillo(), color: '#ff2200', transparent: true, opacity: 0.55,
+        blending: T3.AdditiveBlending, depthWrite: false, fog: false
+      }));
+      halo.scale.set(22, 22, 1);
+      g.add(halo);
+      this.el.setObject3D('mesh', g);
+    }
+  });
+
+  /* ---------- Halo luminoso (sprite aditivo que siempre mira a cámara) ---------- */
+  AFRAME.registerComponent('glow-sprite', {
+    schema: { color: { type: 'color', default: '#ff2020' }, tam: { default: 2 }, opacidad: { default: 0.6 } },
+    init() {
+      this.mat = new T3.SpriteMaterial({
+        map: Tex.brillo(), transparent: true, depthWrite: false, blending: T3.AdditiveBlending, fog: false
+      });
+      this.sprite = new T3.Sprite(this.mat);
+      this.el.setObject3D('mesh', this.sprite);
+    },
+    update() {
+      this.mat.color.set(this.data.color);
+      this.mat.opacity = this.data.opacidad;
+      this.sprite.scale.set(this.data.tam, this.data.tam, 1);
+    }
+  });
+
+  /* ---------- Brasas flotantes del ambiente (sistema de partículas) ---------- */
+  AFRAME.registerComponent('brasas', {
+    schema: { cantidad: { default: 260 }, ancho: { default: 26 }, alto: { default: 9 }, fondo: { default: 28 } },
+    init() {
+      const n = this.data.cantidad;
+      const pos = new Float32Array(n * 3), col = new Float32Array(n * 3);
+      this.vel = new Float32Array(n); this.fase = new Float32Array(n);
+      const c = new T3.Color();
+      for (let i = 0; i < n; i++) {
+        this.reiniciar(pos, i, true);
+        this.vel[i] = 0.15 + Math.random() * 0.45;
+        this.fase[i] = Math.random() * Math.PI * 2;
+        c.setHSL(Math.random() * 0.06, 1, 0.45 + Math.random() * 0.25);
+        col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
+      }
+      const geo = new T3.BufferGeometry();
+      geo.setAttribute('position', new T3.BufferAttribute(pos, 3));
+      geo.setAttribute('color', new T3.BufferAttribute(col, 3));
+      this.puntos = new T3.Points(geo, new T3.PointsMaterial({
+        size: 0.08, map: Tex.punto(), vertexColors: true, transparent: true, opacity: 0.9,
+        depthWrite: false, blending: T3.AdditiveBlending
+      }));
+      this.puntos.frustumCulled = false;
+      this.el.setObject3D('mesh', this.puntos);
+    },
+    reiniciar(pos, i, inicial) {
+      const d = this.data;
+      pos[i * 3] = (Math.random() - 0.5) * d.ancho;
+      pos[i * 3 + 1] = inicial ? Math.random() * d.alto : -0.2;
+      pos[i * 3 + 2] = 3 - Math.random() * d.fondo;
+    },
+    tick(t, dt) {
+      if (!dt) return;
+      const s = Math.min(dt, 50) / 1000, tt = t / 1000;
+      const attr = this.puntos.geometry.attributes.position, pos = attr.array;
+      for (let i = 0; i < this.vel.length; i++) {
+        pos[i * 3 + 1] += this.vel[i] * s;
+        pos[i * 3] += Math.sin(tt * 0.6 + this.fase[i]) * 0.12 * s;
+        if (pos[i * 3 + 1] > this.data.alto) this.reiniciar(pos, i, false);
+      }
+      attr.needsUpdate = true;
+    }
+  });
+
+  /* ---------- Sello del suelo que gira y se ilumina con el chakra ---------- */
+  AFRAME.registerComponent('sello-suelo', {
+    schema: { tam: { default: 7.5 }, vel: { default: 4 } },
+    init() {
+      this.mat = new T3.MeshBasicMaterial({ map: Tex.sello(), transparent: true, opacity: 0.3, blending: T3.AdditiveBlending, depthWrite: false });
+      this.malla = new T3.Mesh(new T3.PlaneGeometry(this.data.tam, this.data.tam), this.mat);
+      this.malla.rotation.x = -Math.PI / 2;
+      this.el.setObject3D('mesh', this.malla);
+      this.nivel = 0;      // 0..1, lo fija el controlador según el chakra
+      this.pulsoT = 0;
+    },
+    pulso() { this.pulsoT = 1; },
+    tick(t, dt) {
+      const s = (dt || 16) / 1000;
+      this.malla.rotation.z += T3.MathUtils.degToRad(this.data.vel) * s * (1 + this.nivel * 5);
+      this.pulsoT = Math.max(0, this.pulsoT - s * 1.3);
+      this.mat.opacity = 0.26 + 0.06 * Math.sin(t / 700) + this.nivel * 0.45 + this.pulsoT * 0.5;
+    }
+  });
+
+  /* ---------- Onda expansiva (anillo que crece y se desvanece) ---------- */
+  AFRAME.registerComponent('onda-expansiva', {
+    schema: { color: { type: 'color', default: '#ff2a2a' }, escala: { default: 4 }, dur: { default: 900 }, horizontal: { default: false } },
+    init() {
+      this.mat = new T3.MeshBasicMaterial({ color: this.data.color, transparent: true, opacity: 0, side: T3.DoubleSide, blending: T3.AdditiveBlending, depthWrite: false });
+      this.malla = new T3.Mesh(new T3.RingGeometry(0.9, 1, 96), this.mat);
+      if (this.data.horizontal) this.malla.rotation.x = -Math.PI / 2;
+      this.malla.visible = false;
+      this.el.setObject3D('mesh', this.malla);
+      this.t = -1;
+    },
+    disparar() { this.t = 0; this.malla.visible = true; },
+    tick(t, dt) {
+      if (this.t < 0 || !dt) return;
+      this.t += dt;
+      const p = Math.min(this.t / this.data.dur, 1);
+      const s = 0.3 + (1 - Math.pow(1 - p, 3)) * this.data.escala;
+      this.malla.scale.set(s, s, s);
+      this.mat.opacity = (1 - p) * 0.9;
+      if (p >= 1) { this.t = -1; this.malla.visible = false; }
+    }
+  });
+
+  /* ---------- Rotación continua con impulsos (tomoe del Sharingan) ---------- */
+  AFRAME.registerComponent('girar', {
+    schema: { vel: { default: -60 }, eje: { default: 'z', oneOf: ['x', 'y', 'z'] } },
+    init() { this.mult = 1; this.base = 1; this.impulsoMult = 0; this.hasta = 0; },
+    impulso(mult, ms) { this.impulsoMult = mult; this.hasta = performance.now() + ms; },
+    tick(t, dt) {
+      if (!dt) return;
+      if (this.hasta && performance.now() > this.hasta) { this.hasta = 0; this.impulsoMult = 0; }
+      const objetivo = Math.max(this.base, this.impulsoMult);
+      this.mult += (objetivo - this.mult) * Math.min(1, dt / 1000 * 4);
+      this.el.object3D.rotation[this.data.eje] += T3.MathUtils.degToRad(this.data.vel * this.mult) * dt / 1000;
+    }
+  });
+
+  /* ---------- Tomoe 3D: perfil de "coma" (mitad de un yin-yang) extruido ----------
+     Contorno: semicírculo exterior de radio 2r + cabeza (semicírculo r hacia fuera)
+     + corte de la cola (semicírculo r hacia dentro). La cola termina en punta. */
+  AFRAME.registerComponent('tomoe-3d', {
+    schema: { r: { default: 0.06 }, color: { type: 'color', default: '#050505' } },
+    init() {
+      const r = this.data.r;
+      const forma = new T3.Shape();
+      forma.moveTo(0, 2 * r);
+      forma.absarc(0, 0, 2 * r, Math.PI / 2, Math.PI * 1.5, false);   // borde exterior
+      forma.absarc(0, -r, r, -Math.PI / 2, Math.PI / 2, false);       // cabeza redondeada
+      forma.absarc(0, r, r, -Math.PI / 2, Math.PI / 2, true);         // corte que afina la cola
+      const geo = new T3.ExtrudeGeometry(forma, {
+        depth: 0.02, bevelEnabled: true, bevelThickness: 0.018, bevelSize: 0.012, bevelSegments: 4, curveSegments: 24
+      });
+      geo.translate(0, r, 0);                     // centro de la cabeza en el origen
+      const mat = new T3.MeshStandardMaterial({ color: this.data.color, roughness: 0.22, metalness: 0.4 });
+      this.el.setObject3D('mesh', new T3.Mesh(geo, mat));
+    }
+  });
+
+  /* ---------- Flotación suave + resaltado al pasar el ratón ---------- */
+  AFRAME.registerComponent('flotar', {
+    schema: { amp: { default: 0.07 }, vel: { default: 0.35 } },
+    init() { this.y0 = this.el.object3D.position.y; this.resalte = 1; this.resalteObjetivo = 1; },
+    setResaltado(on) { this.resalteObjetivo = on ? 1.08 : 1; },
+    tick(t, dt) {
+      const o = this.el.object3D;
+      o.position.y = this.y0 + Math.sin(t / 1000 * this.data.vel * Math.PI * 2) * this.data.amp;
+      this.resalte += (this.resalteObjetivo - this.resalte) * Math.min(1, (dt || 16) / 1000 * 10);
+      o.scale.setScalar(this.resalte);
+    }
+  });
+
+  /* ---------- Ancla suave: el objeto activo persigue un objetivo sin saltos ----------
+     Interpolación exponencial independiente de los FPS: k = 1 - e^(-dt·suavidad).
+     Además inclina el objeto según la velocidad horizontal (sensación de inercia). */
+  AFRAME.registerComponent('ancla-suave', {
+    schema: { suavidad: { default: 6 } },
+    init() {
+      const p = this.el.object3D.position;
+      this.casa = p.clone();
+      this.objetivo = p.clone();
+      this.giroObjetivo = 0;
+      this.libre = false;      // true = la katana la controla la segunda mano (giro completo y más rápido)
+      this.prevX = p.x;
+      // Predicción: velocidad del objetivo (unidades/s) e instante de la última muestra de la mano
+      this.vel = new T3.Vector2();
+      this.tMuestra = 0;
+      this.meta = new T3.Vector3();
+    },
+    irA(x, y) { this.objetivo.set(x, y, this.casa.z); },
+    // Igual que irA, pero estimando la velocidad para poder adelantarse entre detecciones
+    irAConVelocidad(x, y, tMs) {
+      if (this.tMuestra) {
+        const dt = Math.max(0.008, (tMs - this.tMuestra) / 1000);
+        const vx = (x - this.objetivo.x) / dt, vy = (y - this.objetivo.y) / dt;
+        this.vel.x += (vx - this.vel.x) * 0.5;               // velocidad suavizada
+        this.vel.y += (vy - this.vel.y) * 0.5;
+      }
+      this.tMuestra = tMs;
+      this.objetivo.set(x, y, this.casa.z);
+    },
+    olvidarVelocidad() { this.vel.set(0, 0); this.tMuestra = 0; },
+    volverACasa() { this.objetivo.copy(this.casa); this.giroObjetivo = 0; this.olvidarVelocidad(); },
+    tick(t, dt) {
+      if (!dt) return;
+      const o = this.el.object3D;
+      const suavidad = this.libre ? this.data.suavidad * 3 : this.data.suavidad;   // la mano ya llega filtrada: aquí solo se interpola
+      const k = 1 - Math.exp(-dt / 1000 * suavidad);
+      this.meta.copy(this.objetivo);
+      if (this.libre && this.tMuestra) {
+        // Extrapola hasta 50 ms desde la última detección (compensa el retraso de cámara + modelo)
+        const adelanto = Math.min(0.05, (performance.now() - this.tMuestra) / 1000);
+        this.meta.x += this.vel.x * adelanto;
+        this.meta.y += this.vel.y * adelanto;
+      }
+      o.position.lerp(this.meta, k);
+      const vx = (o.position.x - this.prevX) / (dt / 1000);
+      this.prevX = o.position.x;
+      const inercia = this.libre ? 0 : T3.MathUtils.clamp(-vx * 0.12, -0.35, 0.35);
+      const meta = this.giroObjetivo + inercia;
+      const delta = Math.atan2(Math.sin(meta - o.rotation.z), Math.cos(meta - o.rotation.z)); // camino más corto
+      o.rotation.z += delta * k;
+    }
+  });
+
+  /* ---------- Paralaje de cámara con el ratón + sacudida ---------- */
+  AFRAME.registerComponent('parallax-raton', {
+    schema: { fuerza: { default: 0.22 } },
+    init() {
+      this.mx = 0; this.my = 0; this.sacudida = 0;
+      this.base = this.el.object3D.position.clone();
+      window.addEventListener('mousemove', (e) => {
+        this.mx = e.clientX / innerWidth * 2 - 1;
+        this.my = e.clientY / innerHeight * 2 - 1;
+      });
+    },
+    sacudir(f = 0.08) { this.sacudida = Math.max(this.sacudida, f); },
+    tick(t, dt) {
+      const o = this.el.object3D;
+      const k = 1 - Math.exp(-(dt || 16) / 1000 * 2.5);
+      o.position.x += (this.base.x + this.mx * this.data.fuerza - o.position.x) * k;
+      o.position.y += (this.base.y - this.my * this.data.fuerza * 0.5 - o.position.y) * k;
+      o.rotation.y += (-this.mx * 0.035 - o.rotation.y) * k;
+      if (this.sacudida > 0.002) {
+        o.position.x += (Math.random() - 0.5) * this.sacudida;
+        o.position.y += (Math.random() - 0.5) * this.sacudida;
+        this.sacudida *= 0.88;
+      }
+    }
+  });
+
+  /* ---------- Aura de chakra rojo (gesto ✌️): anillos + partículas + luz ---------- */
+  AFRAME.registerComponent('aura-chakra', {
+    schema: { particulas: { default: 260 }, radio: { default: 1.3 } },
+    init() {
+      const R = this.data.radio, n = this.data.particulas;
+      this.grupo = new T3.Group();
+
+      // Anillos de energía que giran en ejes distintos
+      this.anillos = [];
+      for (let i = 0; i < 3; i++) {
+        const m = new T3.Mesh(
+          new T3.TorusGeometry(R * (1 + i * 0.12), 0.012 + 0.006 * i, 8, 160),
+          new T3.MeshBasicMaterial({ color: i === 1 ? '#ff7a3a' : '#ff1a1a', transparent: true, opacity: 0, blending: T3.AdditiveBlending, depthWrite: false })
+        );
+        m.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, 0);
+        m.userData.vel = new T3.Vector3((Math.random() - 0.5) * 1.6, (Math.random() - 0.5) * 1.6, 0.6 + Math.random());
+        this.anillos.push(m); this.grupo.add(m);
+      }
+
+      // Partículas en espiral ascendente (llama de chakra)
+      this.ang = new Float32Array(n); this.rad = new Float32Array(n); this.alt = new Float32Array(n);
+      this.vAng = new Float32Array(n); this.vAlt = new Float32Array(n);
+      const pos = new Float32Array(n * 3), col = new Float32Array(n * 3), c = new T3.Color();
+      for (let i = 0; i < n; i++) {
+        this.ang[i] = Math.random() * Math.PI * 2;
+        this.rad[i] = R * (0.75 + Math.random() * 0.5);
+        this.alt[i] = (Math.random() * 2 - 1) * 1.5;
+        this.vAng[i] = 1.2 + Math.random() * 2.2;
+        this.vAlt[i] = 0.4 + Math.random() * 1.1;
+        c.setHSL(Math.random() * 0.07, 1, 0.5 + Math.random() * 0.3);
+        col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
+      }
+      const geo = new T3.BufferGeometry();
+      geo.setAttribute('position', new T3.BufferAttribute(pos, 3));
+      geo.setAttribute('color', new T3.BufferAttribute(col, 3));
+      this.matP = new T3.PointsMaterial({ size: 0.07, map: Tex.punto(), vertexColors: true, transparent: true, opacity: 0, depthWrite: false, blending: T3.AdditiveBlending });
+      this.puntos = new T3.Points(geo, this.matP);
+      this.puntos.frustumCulled = false;
+      this.grupo.add(this.puntos);
+
+      this.brillo = new T3.Sprite(new T3.SpriteMaterial({ map: Tex.brillo(), color: '#ff1a00', transparent: true, opacity: 0, blending: T3.AdditiveBlending, depthWrite: false }));
+      this.brillo.scale.set(5.5, 5.5, 1);
+      this.brillo.position.z = -0.3;
+      this.grupo.add(this.brillo);
+
+      this.luz = new T3.PointLight('#ff2a1a', 0, 9, 2);
+      this.luz.position.set(0, 0, 1.3);
+      this.el.object3D.add(this.luz);   // fuera del grupo: ocultar el grupo no cambia el nº de luces (evita recompilar shaders)
+
+      this.el.setObject3D('mesh', this.grupo);
+      this.nivel = 0;        // intensidad actual 0..1 (se interpola)
+      this.hasta = 0;        // instante en el que se apaga
+      this.rafagaT = -1;     // tiempo de la animación de expansión
+      this.expansion = 1;
+    },
+    activar(ms = 5000) { this.hasta = performance.now() + ms; this.rafagaT = 0; },
+    rafaga(ms = 900) { this.hasta = Math.max(this.hasta, performance.now() + ms); this.rafagaT = 0; },
+    apagar() { this.hasta = 0; },
+    estaActivo() { return performance.now() < this.hasta; },
+    tick(t, dt) {
+      if (!dt) return;
+      const s = Math.min(dt, 50) / 1000;
+      const objetivo = this.estaActivo() ? 1 : 0;
+      this.nivel += (objetivo - this.nivel) * Math.min(1, s * (objetivo ? 6 : 2.5));
+      if (this.nivel < 0.003 && !objetivo) { this.grupo.visible = false; this.luz.intensity = 0; return; }
+      this.grupo.visible = true;
+
+      if (this.rafagaT >= 0) {
+        this.rafagaT += s;
+        const p = Math.min(this.rafagaT / 0.7, 1);
+        this.expansion = 0.15 + 0.85 * (1 - Math.pow(1 - p, 3)) + Math.sin(p * Math.PI) * 0.35;
+        if (p >= 1) this.rafagaT = -1;
+      }
+      const n = this.nivel, e = this.expansion;
+
+      this.anillos.forEach((m, i) => {
+        m.material.opacity = n * 0.75;
+        m.rotation.x += m.userData.vel.x * s;
+        m.rotation.y += m.userData.vel.y * s;
+        m.rotation.z += m.userData.vel.z * s;
+        m.scale.setScalar(e * (1 + 0.04 * Math.sin(t / 150 + i)));
+      });
+
+      const attr = this.puntos.geometry.attributes.position, pos = attr.array;
+      for (let i = 0; i < this.ang.length; i++) {
+        this.ang[i] += this.vAng[i] * s * (1 + n);
+        this.alt[i] += this.vAlt[i] * s;
+        if (this.alt[i] > 1.5) this.alt[i] = -1.5;
+        const embudo = 1 - (this.alt[i] + 1.5) / 3 * 0.35;           // se estrecha hacia arriba
+        const r = this.rad[i] * e * embudo * (1 + 0.12 * Math.sin(t / 300 + i));
+        pos[i * 3] = Math.cos(this.ang[i]) * r;
+        pos[i * 3 + 1] = this.alt[i];
+        pos[i * 3 + 2] = Math.sin(this.ang[i]) * r * 0.6;
+      }
+      attr.needsUpdate = true;
+      this.matP.opacity = n;
+      this.matP.size = 0.055 + 0.035 * n;
+      this.brillo.material.opacity = n * 0.5 * (0.85 + 0.15 * Math.sin(t / 90));
+      this.luz.intensity = n * 14;
+    }
+  });
+
+  /* ---------- FASE 2 · KATANA PROCEDURAL ----------
+     La hoja es un perfil 2D (THREE.Shape) con curvatura (sori) y punta (kissaki)
+     extruido en 3D y afilado en cuña. Tsuba, habaki y empuñadura con geometría. */
+  const KATANA_ESTILOS = [
+    { nombre: 'Wadō Ichimonji', desc: 'Empuñadura blanca · hoja plateada', hoja: '#eef0f4', rug: 0.24, hamon: '#ffffff', hamonE: '#cfe3ff', tsuka: '#f2f1ee', rombo: '#151515', oro: '#d8a842' },
+    { nombre: 'Sandai Kitetsu', desc: 'Empuñadura carmesí · filo maldito', hoja: '#dfe2e6', rug: 0.27, hamon: '#ffd7c2', hamonE: '#ff6a3d', tsuka: '#7d0c14', rombo: '#140707', oro: '#c8902d' },
+    { nombre: 'Shūsui', desc: 'Hoja negra · temple rojo', hoja: '#1d1d22', rug: 0.22, hamon: '#ff3b3b', hamonE: '#ff0000', tsuka: '#151515', rombo: '#5c0a12', oro: '#a8823a' }
+  ];
+
+  AFRAME.registerComponent('katana-procedural', {
+    schema: { estilo: { type: 'int', default: 0 } },
+    init() {
+      const L = 1.95, SORI = 0.085, KISSAKI = 0.2;
+      const curva = (y) => -SORI * Math.pow(y / L, 2);        // curvatura hacia el lomo
+      const ancho = (y) => 0.095 - 0.022 * (y / L);            // la hoja se estrecha
+      const lomo = (y) => curva(y) - ancho(y) / 2;            // mune (lado romo)
+      const filo = (y) => curva(y) + ancho(y) / 2;            // ha (lado cortante)
+      const yK = L - KISSAKI;
+      const grosor = (t) => 0.011 * (1 - 0.85 * t);           // cuña: gruesa en el lomo, fina en el filo
+      const tFilo = (x, y) => { const yy = T3.MathUtils.clamp(y, 0, L); return T3.MathUtils.clamp((x - lomo(yy)) / ancho(yy), 0, 1); };
+
+      this.mats = {
+        hoja: new T3.MeshStandardMaterial({ metalness: 0.85, roughness: 0.25 }),
+        hamon: new T3.MeshStandardMaterial({ metalness: 0.5, roughness: 0.25, emissiveIntensity: 0.25 }),
+        oro: new T3.MeshStandardMaterial({ metalness: 1, roughness: 0.3 }),
+        tsuka: new T3.MeshStandardMaterial({ roughness: 0.75 }),
+        rombo: new T3.MeshStandardMaterial({ roughness: 0.5 })
+      };
+      const modelo = new T3.Group();
+
+      // --- Hoja: perfil 2D → extrusión → cuña
+      const forma = new T3.Shape();
+      const N = 48;
+      forma.moveTo(lomo(0), 0);
+      for (let i = 1; i <= N; i++) { const y = i / N * L; forma.lineTo(lomo(y), y); }
+      for (let i = 1; i <= 14; i++) {
+        const y = L - i / 14 * KISSAKI, f = (L - y) / KISSAKI;
+        forma.lineTo(lomo(y) + ancho(y) * Math.sin(f * Math.PI / 2), y);
+      }
+      for (let i = 1; i <= N; i++) { const y = yK - i / N * yK; forma.lineTo(filo(y), y); }
+      const geoHoja = new T3.ExtrudeGeometry(forma, { depth: 0.014, bevelEnabled: true, bevelThickness: 0.004, bevelSize: 0.002, bevelSegments: 1, curveSegments: 4 });
+      geoHoja.translate(0, 0, -0.007);
+      const ph = geoHoja.attributes.position;
+      for (let i = 0; i < ph.count; i++) ph.setZ(i, ph.getZ(i) * (1 - 0.85 * tFilo(ph.getX(i), ph.getY(i))));
+      geoHoja.computeVertexNormals();
+      modelo.add(new T3.Mesh(geoHoja, this.mats.hoja));
+
+      // --- Hamon: línea ondulada del temple junto al filo (brilla con el chakra)
+      const formaH = new T3.Shape(), M = 90, yA = 0.06, yB = yK - 0.01;
+      const exterior = (y) => filo(y) - 0.003;
+      const interior = (y) => filo(y) - 0.012 - 0.008 * (0.5 + 0.5 * Math.sin(y * 34)) - 0.004 * Math.sin(y * 91);
+      formaH.moveTo(exterior(yA), yA);
+      for (let i = 1; i <= M; i++) { const y = yA + (yB - yA) * i / M; formaH.lineTo(exterior(y), y); }
+      for (let i = M; i >= 0; i--) { const y = yA + (yB - yA) * i / M; formaH.lineTo(interior(y), y); }
+      const geoHamon = new T3.ExtrudeGeometry(formaH, { depth: 0.02, bevelEnabled: false });
+      const pm = geoHamon.attributes.position;
+      for (let i = 0; i < pm.count; i++) {
+        const lado = pm.getZ(i) > 0.01 ? 1 : -1;
+        pm.setZ(i, lado * (grosor(tFilo(pm.getX(i), pm.getY(i))) + 0.0007));
+      }
+      geoHamon.computeVertexNormals();
+      modelo.add(new T3.Mesh(geoHamon, this.mats.hamon));
+
+      // --- Habaki (collar dorado)
+      const habaki = new T3.Mesh(new T3.BoxGeometry(0.1, 0.075, 0.03), this.mats.oro);
+      habaki.position.set(curva(0.04), 0.0375, 0);
+      modelo.add(habaki);
+
+      // --- Tsuba de cuatro lóbulos: r(θ) = 0.15 + 0.03·cos(4θ)
+      const formaT = new T3.Shape();
+      for (let i = 0; i <= 96; i++) {
+        const a = i / 96 * Math.PI * 2, r = 0.15 + 0.03 * Math.cos(4 * a);
+        i ? formaT.lineTo(Math.cos(a) * r, Math.sin(a) * r) : formaT.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+      }
+      const geoT = new T3.ExtrudeGeometry(formaT, { depth: 0.02, bevelEnabled: true, bevelThickness: 0.004, bevelSize: 0.004, bevelSegments: 2 });
+      geoT.translate(0, 0, -0.01);
+      geoT.rotateX(Math.PI / 2);
+      const tsuba = new T3.Mesh(geoT, this.mats.oro);
+      tsuba.position.y = -0.012;
+      modelo.add(tsuba);
+
+      // --- Seppa (arandelas)
+      [0.006, -0.03].forEach((y) => {
+        const s = new T3.Mesh(new T3.CylinderGeometry(0.058, 0.058, 0.008, 32), this.mats.oro);
+        s.position.y = y; modelo.add(s);
+      });
+
+      // --- Tsuka (empuñadura ovalada) + fuchi + kashira
+      const tsuka = new T3.Mesh(new T3.CylinderGeometry(0.042, 0.039, 0.776, 28), this.mats.tsuka);
+      tsuka.position.y = -0.422; tsuka.scale.z = 0.78; modelo.add(tsuka);
+      const fuchi = new T3.Mesh(new T3.CylinderGeometry(0.046, 0.046, 0.03, 28), this.mats.oro);
+      fuchi.position.y = -0.05; fuchi.scale.z = 0.78; modelo.add(fuchi);
+      const kashira = new T3.Mesh(new T3.CylinderGeometry(0.044, 0.04, 0.035, 28), this.mats.oro);
+      kashira.position.y = -0.828; kashira.scale.z = 0.78; modelo.add(kashira);
+
+      // --- Rombos del tsuka-ito (patrón de la empuñadura)
+      const geoRombo = new T3.BoxGeometry(0.046, 0.046, 0.075);
+      for (let i = 0; i < 10; i++) {
+        const r = new T3.Mesh(geoRombo, this.mats.rombo);
+        r.position.y = -0.1 - i * 0.072; r.rotation.z = Math.PI / 4;
+        modelo.add(r);
+      }
+
+      modelo.position.y = -0.55;               // centra el pivote para que gire sobre su centro
+      this.modelo = modelo;
+      this.empunada = 0; this.empunadaObjetivo = 0;
+      const raiz = new T3.Group();
+      raiz.add(modelo);
+      this.el.setObject3D('mesh', raiz);
+
+      this.energia = 0;                        // 0..1, lo empuja el controlador desde el aura
+      this.destelloT = 0;
+      this.colorBase = new T3.Color();
+      this.colorRojo = new T3.Color('#ff1a1a');
+      this.colorTmp = new T3.Color();
+    },
+    update() { this.aplicarEstilo(KATANA_ESTILOS[this.data.estilo % KATANA_ESTILOS.length]); },
+    aplicarEstilo(e) {
+      this.mats.hoja.color.set(e.hoja); this.mats.hoja.roughness = e.rug;
+      this.mats.hamon.color.set(e.hamon);
+      this.colorBase.set(e.hamonE);
+      this.mats.tsuka.color.set(e.tsuka);
+      this.mats.rombo.color.set(e.rombo);
+      this.mats.oro.color.set(e.oro);
+      this.destello();
+    },
+    destello() { this.destelloT = 1; },
+    // Empuñada: el pivote pasa del centro de la katana al mango, para que gire desde tu mano
+    setEmpunada(on) { this.empunadaObjetivo = on ? 1 : 0; },
+    tick(t, dt) {
+      this.destelloT = Math.max(0, this.destelloT - (dt || 16) / 1000 * 1.6);
+      this.empunada += (this.empunadaObjetivo - this.empunada) * Math.min(1, (dt || 16) / 1000 * 8);
+      this.modelo.position.y = -0.55 + this.empunada * 0.9;      // 0.9 = del centro a la parte alta del mango
+      const e = this.energia;
+      this.colorTmp.copy(this.colorBase).lerp(this.colorRojo, Math.min(1, e * 1.2));
+      this.mats.hamon.emissive.copy(this.colorTmp);
+      this.mats.hamon.emissiveIntensity = 0.25 + e * (2.4 + 0.6 * Math.sin(t / 70)) + this.destelloT * 3;
+    }
+  });
+
+  /* =======================================================================
+     FASE 3 · COMPONENTE PROPIO DE INTERACCIÓN CON CLIC
+     El cursor de A-Frame (rayOrigin: mouse) lanza un rayo desde el ratón;
+     el raycaster solo prueba entidades con la clase .clicable. Al hacer clic,
+     A-Frame emite el evento 'click' sobre la entidad y este componente:
+       · Sharingan → lanza 'especial' a sus hijos (fusión de tomoe + destello)
+       · Katana    → la hace girar y cambia su apariencia (estilo siguiente)
+     Funciona aunque MediaPipe no esté cargado.
+     ======================================================================= */
+  AFRAME.registerComponent('shinobi-clic', {
+    schema: { tipo: { type: 'string', default: 'sharingan', oneOf: ['sharingan', 'katana'] } },
+
+    init() {
+      this.clics = 0;
+      this.alClic = this.alClic.bind(this);
+      this.alEntrar = () => this.resaltar(true);
+      this.alSalir = () => this.resaltar(false);
+      this.el.addEventListener('click', this.alClic);
+      this.el.addEventListener('mouseenter', this.alEntrar);
+      this.el.addEventListener('mouseleave', this.alSalir);
+    },
+
+    alClic() {
+      if (!this.el.getAttribute('visible')) return;                     // ignorar si está oculto
+      if (window.Shinobi && performance.now() - Shinobi.ultimoArrastre < 150) return; // fue un arrastre, no un clic
+      this.clics++;
+
+      // Las animaciones de los hijos escuchan el evento 'especial' (startEvents)
+      this.el.querySelectorAll('[data-especial]').forEach((hijo) => hijo.emit('especial', null, false));
+
+      let info = '';
+      if (this.data.tipo === 'sharingan') {
+        const giro = this.el.querySelector('[girar]');
+        giro.components.girar.impulso(16, 1400);                        // los tomoe giran a toda velocidad
+        info = 'Técnica ocular · los tomoe se fusionan';
+      } else {
+        const katana = this.el.querySelector('[katana-procedural]');
+        const siguiente = (katana.getAttribute('katana-procedural').estilo + 1) % KATANA_ESTILOS.length;
+        setTimeout(() => katana.setAttribute('katana-procedural', 'estilo', siguiente), 600); // cambia a mitad del giro
+        info = `Katana · ${KATANA_ESTILOS[siguiente].nombre}`;
+      }
+      if (window.Shinobi) Shinobi.notificarClic(this.data.tipo, info);
+    },
+
+    resaltar(on) {
+      const f = this.el.querySelector('[flotar]');
+      if (f && f.components.flotar) f.components.flotar.setResaltado(on);
+      document.body.classList.toggle('sobre-objeto', on);
+    },
+
+    remove() {
+      this.el.removeEventListener('click', this.alClic);
+      this.el.removeEventListener('mouseenter', this.alEntrar);
+      this.el.removeEventListener('mouseleave', this.alSalir);
+    }
+  });
+  </script>
+</head>
+
+<body>
+  <!-- =====================================================================
+       FASE 1 · ESCENA 3D
+       cursor + raycaster en la escena: el ratón actúa como puntero 3D.
+       ===================================================================== -->
+  <a-scene id="escena"
+    renderer="antialias: true; colorManagement: true; toneMapping: ACESFilmic; exposure: 1"
+    fog="type: exponential; color: #070102; density: 0.045"
+    background="color: #000000"
+    cursor="rayOrigin: mouse"
+    raycaster="objects: .clicable"
+    entorno-shinobi
+    calidad-adaptativa
+    vr-mode-ui="enabled: false"
+    device-orientation-permission-ui="enabled: false"
+    loading-screen="dotsColor: #ff2a2a; backgroundColor: #030000">
+
+    <!-- Cámara dentro de un "rig" con paralaje suave -->
+    <a-entity id="rig" parallax-raton>
+      <a-entity camera position="0 1.6 0" rotation="-4 0 0" look-controls="enabled: false" wasd-controls="enabled: false"></a-entity>
+    </a-entity>
+
+    <!-- Iluminación: ambiente rojizo, luz principal y contraluz roja -->
+    <a-entity light="type: ambient; color: #3a1414; intensity: 0.7"></a-entity>
+    <a-entity light="type: directional; color: #ffe2d8; intensity: 1.6" position="-2 4 3"></a-entity>
+    <a-entity light="type: directional; color: #ff2a1a; intensity: 2.6" position="3 2 -4"></a-entity>
+
+    <!-- Entorno -->
+    <a-entity cielo-procedural></a-entity>
+    <a-entity luna-roja position="-11 10 -48"></a-entity>
+    <a-entity suelo-procedural></a-entity>
+    <a-entity brasas></a-entity>
+
+    <!-- Torii en silueta al fondo -->
+    <a-entity id="torii" position="0 0 -16">
+      <a-cylinder position="-4.2 3.4 0" radius="0.32" height="6.8" material="color: #1a0405; roughness: 0.6"></a-cylinder>
+      <a-cylinder position="4.2 3.4 0" radius="0.32" height="6.8" material="color: #1a0405; roughness: 0.6"></a-cylinder>
+      <a-box position="0 6.9 0" width="11" height="0.45" depth="0.6" material="color: #1a0405; roughness: 0.6"></a-box>
+      <a-box position="0 7.25 0" width="11.8" height="0.22" depth="0.7" material="color: #0d0203; roughness: 0.6"></a-box>
+      <a-box position="0 5.7 0" width="9.6" height="0.32" depth="0.35" material="color: #1a0405; roughness: 0.6"></a-box>
+      <a-box position="0 6.3 0" width="0.4" height="0.9" depth="0.3" material="color: #1a0405; roughness: 0.6"></a-box>
+    </a-entity>
+
+    <!-- Texto 3D con el título y el autor -->
+    <a-entity position="0 5 -7.5">
+      <a-text value="SHINOBI 3D" font="exo2bold" align="center" width="11" letter-spacing="6" color="#ff2a2a"></a-text>
+      <a-text value="Marco Oliva Nieto  -  Desarrollo de Interfaces" font="exo2semibold" align="center" width="4.6" color="#d8c4c4" position="0 -0.5 0" opacity="0.85"></a-text>
+    </a-entity>
+
+    <!-- Sello y onda del suelo bajo el objeto -->
+    <a-entity id="sello" position="0 0.02 -3.2" sello-suelo="tam: 7.5"></a-entity>
+    <a-entity id="onda-suelo" position="0 0.03 -3.2" onda-expansiva="escala: 6; dur: 1200; horizontal: true"></a-entity>
+
+    <!-- =================================================================
+         ANCLA: punto que sigue a la mano (o al arrastre del ratón).
+         Contiene los dos objetos; solo uno está visible a la vez.
+         ================================================================= -->
+    <a-entity id="ancla" position="0 1.5 -3.2" ancla-suave="suavidad: 6">
+
+      <!-- ========== FASE 2 · SHARINGAN (geometría 3D con primitivas) ========== -->
+      <a-entity id="sharingan" class="clicable" shinobi-clic="tipo: sharingan"
+        geometry="primitive: circle; radius: 1.15" material="visible: false"
+        visible="false" scale="0.001 0.001 0.001"
+        animation__in="property: scale; from: 0.001 0.001 0.001; to: 1 1 1; dur: 1200; easing: easeOutElastic; elasticity: 500; startEvents: invocar"
+        animation__out="property: scale; to: 0.001 0.001 0.001; dur: 380; easing: easeInBack; startEvents: retirar">
+        <a-entity flotar="amp: 0.06; vel: 0.35">
+          <a-entity glow-sprite="color: #ff1205; tam: 4.4; opacidad: 0.5" position="0 0 -0.45"></a-entity>
+
+          <!-- Marco exterior y borde del iris -->
+          <a-torus radius="1.03" radius-tubular="0.055" segments-radial="16" segments-tubular="96" scale="1 1 0.6"
+            material="color: #0b0b0d; metalness: 0.8; roughness: 0.25"></a-torus>
+          <a-torus radius="0.975" radius-tubular="0.03" segments-tubular="96" position="0 0 0.04"
+            material="color: #2a0000; roughness: 0.5"></a-torus>
+
+          <!-- Iris: semiesfera aplanada (cúpula) roja emisiva -->
+          <a-sphere data-especial radius="1" segments-width="48" segments-height="24" scale="1 1 0.28"
+            material="color: #7a0000; emissive: #d00000; emissiveIntensity: 0.22; roughness: 0.35; metalness: 0.05"
+            animation__flash="property: material.emissiveIntensity; from: 2; to: 0.22; dur: 1400; easing: easeOutQuad; startEvents: especial, invocar"></a-sphere>
+
+          <!-- Tomoe: anillo + 3 comas extruidas (componente tomoe-3d) -->
+          <a-entity id="tomoe" data-especial girar="vel: -55"
+            animation__fusion="property: scale; from: 1 1 1; to: 0.3 0.3 1.16; dur: 420; dir: alternate; loop: 2; easing: easeInOutQuad; startEvents: especial">
+            <a-ring radius-inner="0.535" radius-outer="0.558" segments-theta="96" position="0 0 0.237"
+              material="color: #160000; roughness: 0.6; side: double"></a-ring>
+            <a-entity rotation="0 0 90"><a-entity tomoe-3d position="0.55 0 0.245" scale="-1 1 1"></a-entity></a-entity>
+            <a-entity rotation="0 0 210"><a-entity tomoe-3d position="0.55 0 0.245" scale="-1 1 1"></a-entity></a-entity>
+            <a-entity rotation="0 0 330"><a-entity tomoe-3d position="0.55 0 0.245" scale="-1 1 1"></a-entity></a-entity>
+          </a-entity>
+
+          <!-- Pupila y brillos especulares -->
+          <a-sphere radius="0.16" scale="1 1 0.4" position="0 0 0.235" material="color: #020202; roughness: 0.12; metalness: 0.6"></a-sphere>
+          <a-sphere radius="0.05" position="-0.3 0.34 0.27" material="shader: flat; color: #ffffff; opacity: 0.85; transparent: true"></a-sphere>
+          <a-sphere radius="0.022" position="-0.18 0.43 0.265" material="shader: flat; color: #ffffff; opacity: 0.6; transparent: true"></a-sphere>
+        </a-entity>
+      </a-entity>
+
+      <!-- ========== FASE 2 · KATANA (componente katana-procedural) ========== -->
+      <a-entity id="katana" class="clicable" shinobi-clic="tipo: katana" rotation="0 8 -32"
+        geometry="primitive: box; width: 0.5; height: 2.95; depth: 0.35" material="visible: false"
+        visible="false" scale="0.001 0.001 0.001"
+        animation__in="property: scale; from: 0.001 0.001 0.001; to: 1.2 1.2 1.2; dur: 900; easing: easeOutBack; startEvents: invocar"
+        animation__out="property: scale; to: 0.001 0.001 0.001; dur: 380; easing: easeInBack; startEvents: retirar">
+        <a-entity flotar="amp: 0.07; vel: 0.3">
+          <a-entity glow-sprite="color: #ff2a10; tam: 3.4; opacidad: 0.32" position="0 0 -0.4"></a-entity>
+          <a-entity id="katana-giro" data-especial
+            animation__entrada="property: rotation; from: 0 0 540; to: 0 0 0; dur: 1100; easing: easeOutCubic; startEvents: invocar"
+            animation__clic="property: rotation; from: 0 0 0; to: 0 0 -720; dur: 1300; easing: easeInOutCubic; startEvents: especial">
+            <a-entity id="katana-modelo" katana-procedural="estilo: 0"></a-entity>
+          </a-entity>
+        </a-entity>
+      </a-entity>
+
+      <!-- Efectos que acompañan al objeto activo -->
+      <a-entity id="aura" aura-chakra></a-entity>
+      <a-entity id="onda-frontal" onda-expansiva="escala: 3.2; dur: 900"></a-entity>
+    </a-entity>
+  </a-scene>
+
+  <!-- =====================================================================
+       HUD · interfaz HTML superpuesta
+       ===================================================================== -->
+  <div id="hud">
+    <div class="vineta"></div>
+
+    <header class="marca panel">
+      <div class="sello-logo">忍</div>
+      <div>
+        <h1>SHINOBI <span>3D</span></h1>
+        <p>Invoca el Sharingan y la katana con tu mano · A-Frame + MediaPipe Hands</p>
+      </div>
+    </header>
+
+    <aside class="camara panel">
+      <div class="estado-camara" id="estado-camara" data-estado="off">
+        <span class="punto"></span><span id="estado-texto">Cámara desconectada</span>
+      </div>
+      <div class="preview" id="preview">
+        <video id="webcam" autoplay playsinline muted></video>
+        <canvas id="landmarks"></canvas>
+        <div class="preview-vacio">Sin señal<br><small>Pulsa «Activar cámara»</small></div>
+      </div>
+      <div class="gesto-actual">
+        <span class="etq">Gesto</span><strong id="gesto-actual">—</strong><span id="gesto-conf"></span>
+      </div>
+      <div class="mano2" id="mano2"><span class="punto"></span>Otra mano · controla la katana</div>
+      <div class="botones">
+        <button id="btn-camara" class="btn primario">Activar cámara</button>
+        <button id="btn-reiniciar" class="btn" title="Reiniciar escena (R)">Reiniciar</button>
+      </div>
+    </aside>
+
+    <section class="activo panel">
+      <span class="etq">Objeto activo</span>
+      <div class="activo-fila">
+        <span class="kanji" id="activo-kanji">—</span>
+        <div><strong id="activo-nombre">Invocando…</strong><small id="activo-sub">&nbsp;</small></div>
+      </div>
+      <div class="chakra"><span class="etq">Chakra</span><div class="barra"><i id="chakra-barra"></i></div></div>
+    </section>
+
+    <p class="ayuda">Clic en el objeto · Arrastra para moverlo · Con la katana, tu otra mano la mueve y la gira · <kbd>R</kbd> reinicia</p>
+
+    <nav class="gestos">
+      <button class="gesto panel" data-gesto="abierta">
+        <span class="icono">✋</span>
+        <span><strong>Mano abierta</strong><small>Invoca el Sharingan</small></span>
+        <kbd>1</kbd><i class="progreso"></i>
+      </button>
+      <button class="gesto panel" data-gesto="puno">
+        <span class="icono">✊</span>
+        <span><strong>Puño cerrado</strong><small>Invoca la katana</small></span>
+        <kbd>2</kbd><i class="progreso"></i>
+      </button>
+      <button class="gesto panel" data-gesto="dos">
+        <span class="icono">✌️</span>
+        <span><strong>Dos dedos</strong><small>Libera chakra rojo</small></span>
+        <kbd>3</kbd><i class="progreso"></i>
+      </button>
+    </nav>
+
+    <div class="toast" id="toast"></div>
+  </div>
+
+  <div class="diagnostico" id="diagnostico">
+    <div class="caja panel">
+      <h2 id="diag-titulo">La escena 3D no ha arrancado</h2>
+      <div id="diag-texto"></div>
+      <pre id="diag-errores" hidden></pre>
+      <button class="btn primario" onclick="location.reload()">Recargar página</button>
+    </div>
+  </div>
+
+  <script>
+  /* =======================================================================
+     DIAGNÓSTICO DE ARRANQUE
+     Si A-Frame no se descarga, si Chrome no tiene WebGL o si la escena no
+     termina de cargar, se explica en pantalla en lugar de quedarse en negro.
+     ======================================================================= */
+  (() => {
+    function mostrar(titulo, html) {
+      document.getElementById('diag-titulo').textContent = titulo;
+      document.getElementById('diag-texto').innerHTML = html;
+      const pre = document.getElementById('diag-errores');
+      if (window.__errores.length) { pre.hidden = false; pre.textContent = window.__errores.join('\n'); }
+      document.getElementById('diagnostico').classList.add('visible');
+    }
+    function hayWebGL() {
+      try {
+        const c = document.createElement('canvas');
+        return !!(c.getContext('webgl2') || c.getContext('webgl'));
+      } catch (e) { return false; }
+    }
+    const AYUDA_WEBGL = `<p>Chrome no puede usar la tarjeta gráfica (WebGL), que A-Frame necesita para dibujar en 3D.</p>
+      <ol>
+        <li>Abre <code>chrome://settings/system</code> y activa <b>«Usar aceleración por hardware cuando esté disponible»</b>.</li>
+        <li>Pulsa <b>Reiniciar</b> en Chrome.</li>
+        <li>Si sigue igual, abre <code>chrome://gpu</code> y comprueba que «WebGL» pone <i>Hardware accelerated</i>.</li>
+      </ol>`;
+
+    function comprobar() {
+      if (!window.AFRAME) {
+        return mostrar('No se pudo descargar A-Frame', `<p>La librería 3D se descarga de internet y no ha llegado.</p>
+          <ol><li>Comprueba la conexión a internet (o prueba otra red / datos del móvil).</li>
+          <li>Desactiva bloqueadores de anuncios o extensiones para <code>127.0.0.1</code>.</li>
+          <li>Recarga con <code>Cmd + Shift + R</code>.</li></ol>`);
+      }
+      if (!hayWebGL()) return mostrar('WebGL desactivado en Chrome', AYUDA_WEBGL);
+      const escena = document.querySelector('a-scene');
+      if (!escena || !escena.hasLoaded) {
+        return mostrar('La escena 3D no ha terminado de cargar', `<p>Recarga con <code>Cmd + Shift + R</code>. Si vuelve a pasar,
+          abre la consola (<code>Cmd + Option + J</code>) y copia el primer error en rojo. Abajo tienes los errores detectados:</p>`);
+      }
+    }
+
+    // Comprobación inmediata de lo evidente y vigilancia de 10 s para el resto
+    window.addEventListener('DOMContentLoaded', () => {
+      if (!window.AFRAME || !hayWebGL()) comprobar();
+    });
+    setTimeout(comprobar, 10000);
+    document.addEventListener('webglcontextlost', () => mostrar('Se perdió el contexto gráfico', AYUDA_WEBGL), true);
+  })();
+  </script>
+
+  <script>
+  /* =======================================================================
+     CONTROLADOR · conecta HUD, ratón, teclado y gestos con la escena 3D
+     ======================================================================= */
+  (() => {
+    const escena = document.querySelector('a-scene');
+    const $ = (s) => document.querySelector(s);
+
+    const INFO_OBJETOS = {
+      sharingan: { kanji: '写輪眼', nombre: 'Sharingan', sub: () => 'Ojo copiador · tres tomoe' },
+      katana: { kanji: '刀', nombre: 'Katana', sub: () => KATANA_ESTILOS[estiloKatana()].nombre }
+    };
+    const NOMBRE_GESTO = { abierta: '✋ Mano abierta', puno: '✊ Puño cerrado', dos: '✌️ Dos dedos', ninguno: '—' };
+
+    let el = {};
+    const estiloKatana = () => el.modelo.getAttribute('katana-procedural').estilo;
+    const comp = (e, nombre) => e.components[nombre];
+
+    const Shinobi = window.Shinobi = {
+      activo: null,
+      ultimoArrastre: 0,
+      manoPresente: false,
+      timers: {},
+
+      /* --- Invocar un objeto (gesto, tecla o tarjeta) --- */
+      invocar(nombre, forzar = false) {
+        const nuevo = el[nombre];
+        const anterior = this.activo;
+        clearTimeout(this.timers[nombre]);
+
+        // Ya está activo: solo un destello (no se reinicia la animación de entrada)
+        if (!forzar && anterior === nombre && nuevo.getAttribute('visible')) {
+          comp(el.ondaF, 'onda-expansiva').disparar();
+          comp(el.sello, 'sello-suelo').pulso();
+          if (nombre === 'sharingan') comp(el.tomoe, 'girar').impulso(8, 700);
+          else comp(el.modelo, 'katana-procedural').destello();
+          return;
+        }
+
+        if (anterior && anterior !== nombre) {
+          const viejo = el[anterior];
+          viejo.classList.remove('clicable');
+          viejo.emit('retirar', null, false);
+          this.timers[anterior] = setTimeout(() => {
+            if (this.activo !== anterior) viejo.setAttribute('visible', false);
+          }, 400);
+        }
+
+        this.activo = nombre;
+        if (nombre !== 'katana') this.soltarKatana();
+        nuevo.setAttribute('visible', true);
+        nuevo.classList.add('clicable');
+        refrescarRaycaster();
+        nuevo.emit('invocar', null, false);
+        nuevo.querySelectorAll('[data-especial]').forEach((h) => h.emit('invocar', null, false));
+
+        // Efectos de entrada
+        dispararOndas();
+        comp(el.aura, 'aura-chakra').rafaga(900);
+        comp(el.rig, 'parallax-raton').sacudir(0.05);
+        if (nombre === 'sharingan') comp(el.tomoe, 'girar').impulso(12, 900);
+        else comp(el.modelo, 'katana-procedural').destello();
+
+        actualizarActivo();
+        toast(nombre === 'sharingan' ? '写輪眼 · Sharingan activado' : '刀 · Katana invocada');
+      },
+
+      /* --- Liberar chakra alrededor del objeto activo --- */
+      energizar() {
+        comp(el.aura, 'aura-chakra').activar(5000);
+        comp(el.sello, 'sello-suelo').pulso();
+        comp(el.ondaF, 'onda-expansiva').disparar();
+        comp(el.rig, 'parallax-raton').sacudir(0.1);
+        toast('気 · Chakra rojo liberado');
+      },
+
+      /* --- Acción asociada a cada gesto (también desde teclado y tarjetas) --- */
+      accionGesto(gesto) {
+        if (gesto === 'abierta') this.invocar('sharingan');
+        else if (gesto === 'puno') this.invocar('katana');
+        else if (gesto === 'dos') this.energizar();
+        else return;
+        const tarjeta = document.querySelector(`.gesto[data-gesto="${gesto}"]`);
+        tarjeta.classList.remove('disparado'); void tarjeta.offsetWidth; tarjeta.classList.add('disparado');
+      },
+
+      /* --- Lo llama el componente shinobi-clic tras un clic --- */
+      notificarClic(tipo, info) {
+        comp(el.ondaF, 'onda-expansiva').disparar();
+        comp(el.aura, 'aura-chakra').rafaga(1100);
+        comp(el.rig, 'parallax-raton').sacudir(0.06);
+        toast(info);
+        if (tipo === 'katana') setTimeout(actualizarActivo, 650);
+      },
+
+      /* --- Movimiento con la mano: (u, v) normalizados 0..1, ya en espejo --- */
+      moverConMano(u, v, angulo) {
+        this.manoPresente = true;
+        const uu = THREE_clamp((u - 0.12) / 0.76, 0, 1);
+        const vv = THREE_clamp((v - 0.1) / 0.75, 0, 1);
+        const ancla = comp(el.ancla, 'ancla-suave');
+        ancla.irA(-2.4 + uu * 4.8, 2.6 - vv * 1.7);
+        ancla.giroObjetivo = THREE_clamp(-angulo * 0.5, -0.6, 0.6);
+      },
+      /* --- Segunda mano: mueve la katana y la orienta hacia donde apuntan los dedos ---
+         angulo = 0 con la mano vertical; la katana descansa inclinada -32°, así que
+         el ancla gira (-angulo + 32°) para que la hoja quede alineada con la mano. */
+      katanaEnMano: false,
+      moverKatanaConMano(u, v, angulo) {
+        this.manoPresente = true;
+        if (!this.katanaEnMano) {
+          this.katanaEnMano = true;
+          comp(el.modelo, 'katana-procedural').setEmpunada(true);
+          el.katana.querySelector('[flotar]').setAttribute('flotar', 'amp', 0);   // en la mano no flota
+          toast('🗡 Katana en tu otra mano · muévela y gírala');
+        }
+        // Toda la imagen de la cámara se aprovecha: la mano llega a cualquier punto de la escena
+        const uu = THREE_clamp((u - 0.06) / 0.88, 0, 1);
+        const vv = THREE_clamp((v - 0.06) / 0.86, 0, 1);
+        const ancla = comp(el.ancla, 'ancla-suave');
+        ancla.libre = true;
+        ancla.irAConVelocidad(-2.8 + uu * 5.6, 2.4 - vv * 2.0, performance.now());
+        ancla.giroObjetivo = -angulo + KATANA_INCLINACION;
+        // Corte: si la mano gira muy rápido, destello en el filo y pequeña sacudida
+        const ahora = performance.now();
+        if (this.anguloPrevio !== null) {
+          const vel = Math.abs(Math.atan2(Math.sin(angulo - this.anguloPrevio), Math.cos(angulo - this.anguloPrevio)));
+          if (vel > 0.22 && ahora - this.tCorte > 450) {
+            comp(el.modelo, 'katana-procedural').destello();
+            comp(el.rig, 'parallax-raton').sacudir(0.04);
+            this.tCorte = ahora;
+          }
+        }
+        this.anguloPrevio = angulo;
+      },
+      anguloPrevio: null,
+      tCorte: 0,
+      soltarKatana() {
+        if (!this.katanaEnMano) return;
+        this.katanaEnMano = false;
+        this.anguloPrevio = null;
+        comp(el.modelo, 'katana-procedural').setEmpunada(false);
+        el.katana.querySelector('[flotar]').setAttribute('flotar', 'amp', 0.07);
+        const ancla = comp(el.ancla, 'ancla-suave');
+        ancla.libre = false;
+        ancla.giroObjetivo = 0;
+        ancla.olvidarVelocidad();
+      },
+      manoPerdida() {
+        this.soltarKatana();
+        if (!this.manoPresente) return;
+        this.manoPresente = false;
+        comp(el.ancla, 'ancla-suave').volverACasa();
+      },
+
+      reiniciar() {
+        comp(el.aura, 'aura-chakra').apagar();
+        comp(el.ancla, 'ancla-suave').volverACasa();
+        el.modelo.setAttribute('katana-procedural', 'estilo', 0);
+        if (window.Gestos) Gestos.reiniciarEstado();
+        this.invocar('sharingan', true);
+        toast('Escena reiniciada');
+      },
+
+      /* --- HUD: estado de la cámara y del gesto --- */
+      estadoCamara(estado, texto) {
+        $('#estado-camara').dataset.estado = estado;
+        $('#estado-texto').textContent = texto;
+        $('#preview').classList.toggle('activa', estado === 'on' || estado === 'mano');
+        const btn = $('#btn-camara');
+        btn.disabled = estado === 'cargando';
+        btn.textContent = estado === 'cargando' ? 'Conectando…' : (estado === 'on' || estado === 'mano') ? 'Desactivar cámara' : 'Activar cámara';
+      },
+      hudGesto({ estable, lider, ratio, confianza, mano, segunda = false }) {
+        const clave = `${estable}|${lider}|${Math.round(ratio * 8)}|${Math.round(confianza * 20)}|${mano}|${segunda}`;
+        if (clave === this.claveHud) return;          // nada cambió: no tocar el DOM
+        this.claveHud = clave;
+        $('#gesto-actual').textContent = mano ? NOMBRE_GESTO[estable] : 'Sin mano';
+        $('#gesto-conf').textContent = mano ? `${Math.round(confianza * 100)}% conf.` : '';
+        $('#mano2').classList.toggle('encendida', segunda);
+        document.querySelectorAll('.gesto').forEach((t) => {
+          const g = t.dataset.gesto;
+          t.classList.toggle('activo', mano && g === estable);
+          t.querySelector('.progreso').style.width = (mano && g === lider ? ratio * 100 : 0) + '%';
+        });
+      },
+      toast
+    };
+
+    const THREE_clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+    const KATANA_INCLINACION = AFRAME.THREE.MathUtils.degToRad(32);
+
+    function refrescarRaycaster() {
+      const rc = escena.components.raycaster;
+      if (rc) rc.refreshObjects();
+    }
+
+    function dispararOndas() {
+      const p = el.ancla.object3D.position;
+      el.ondaS.object3D.position.x = p.x;
+      comp(el.ondaS, 'onda-expansiva').disparar();
+      comp(el.ondaF, 'onda-expansiva').disparar();
+      comp(el.sello, 'sello-suelo').pulso();
+    }
+
+    function actualizarActivo() {
+      const info = INFO_OBJETOS[Shinobi.activo];
+      if (!info) return;
+      $('#activo-kanji').textContent = info.kanji;
+      $('#activo-nombre').textContent = info.nombre;
+      $('#activo-sub').textContent = info.sub();
+    }
+
+    let toastTimer = 0;
+    function toast(texto) {
+      const t = $('#toast');
+      t.textContent = texto;
+      t.classList.add('visible');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => t.classList.remove('visible'), 2200);
+    }
+
+    /* --- Precompila los shaders de todo lo que aún está oculto ---
+       three.js compila cada material la primera vez que se dibuja; si eso ocurre
+       en mitad de la demo se nota un tirón. Lo hacemos una vez al cargar. */
+    function precompilar() {
+      const aura = comp(el.aura, 'aura-chakra');
+      const ocultos = [el.katana.object3D, el.sharingan.object3D, aura.grupo,
+        comp(el.ondaF, 'onda-expansiva').malla, comp(el.ondaS, 'onda-expansiva').malla];
+      ocultos.forEach((o) => (o.visible = true));
+      escena.renderer.compile(escena.object3D, escena.camera);
+      ocultos.forEach((o) => (o.visible = false));
+    }
+
+    /* --- Bucle del HUD: barra de chakra y efectos ligados a la energía ---
+       Solo toca el DOM cuando el valor cambia (escribir estilos cada frame cuesta). */
+    let nivelHud = -1;
+    function bucleHud() {
+      const nivel = comp(el.aura, 'aura-chakra').nivel;
+      if (Math.abs(nivel - nivelHud) > 0.004) {
+        $('#chakra-barra').style.width = (nivel * 100).toFixed(1) + '%';
+        document.body.classList.toggle('energia', nivel > 0.05);
+        nivelHud = nivel;
+      }
+      comp(el.modelo, 'katana-procedural').energia = nivel;
+      comp(el.tomoe, 'girar').base = 1 + nivel * 5;
+      comp(el.sello, 'sello-suelo').nivel = nivel;
+      requestAnimationFrame(bucleHud);
+    }
+
+    /* --- Canal NUI sin webcam: arrastrar con el puntero (pointer events) --- */
+    function configurarArrastre() {
+      const canvas = escena.canvas;
+      const T = AFRAME.THREE;
+      const rc = new T.Raycaster(), ndc = new T.Vector2(), punto = new T.Vector3();
+      const plano = new T.Plane(new T.Vector3(0, 0, 1), 3.2);      // plano z = -3.2 (donde vive el objeto)
+      let inicio = null, arrastrando = false;
+
+      canvas.addEventListener('pointerdown', (e) => { inicio = { x: e.clientX, y: e.clientY }; arrastrando = false; });
+      window.addEventListener('pointermove', (e) => {
+        if (!inicio) return;
+        if (!arrastrando && Math.hypot(e.clientX - inicio.x, e.clientY - inicio.y) > 6) arrastrando = true;
+        if (!arrastrando || Shinobi.manoPresente) return;
+        const r = canvas.getBoundingClientRect();
+        ndc.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1);
+        rc.setFromCamera(ndc, escena.camera);
+        if (rc.ray.intersectPlane(plano, punto)) {
+          comp(el.ancla, 'ancla-suave').irA(THREE_clamp(punto.x, -2.6, 2.6), THREE_clamp(punto.y, 0.9, 2.6));
+        }
+      });
+      window.addEventListener('pointerup', () => {
+        if (arrastrando) Shinobi.ultimoArrastre = performance.now();
+        inicio = null; arrastrando = false;
+      });
+    }
+
+    function configurarControles() {
+      $('#btn-reiniciar').addEventListener('click', () => Shinobi.reiniciar());
+      $('#btn-camara').addEventListener('click', () => window.Gestos && Gestos.alternar());
+      document.querySelectorAll('.gesto').forEach((t) => t.addEventListener('click', () => Shinobi.accionGesto(t.dataset.gesto)));
+
+      window.addEventListener('keydown', (e) => {
+        if (e.repeat || e.metaKey || e.ctrlKey) return;
+        const k = e.key.toLowerCase();
+        if (k === '1') Shinobi.accionGesto('abierta');
+        else if (k === '2') Shinobi.accionGesto('puno');
+        else if (k === '3') Shinobi.accionGesto('dos');
+        else if (k === 'r') Shinobi.reiniciar();
+        else if (k === 'c' && window.Gestos) Gestos.alternar();
+        else if (k === ' ' && Shinobi.activo) { e.preventDefault(); el[Shinobi.activo].emit('click'); }
+      });
+    }
+
+    function iniciar() {
+      el = {
+        ancla: $('#ancla'), sharingan: $('#sharingan'), katana: $('#katana'), aura: $('#aura'),
+        ondaF: $('#onda-frontal'), ondaS: $('#onda-suelo'), sello: $('#sello'), rig: $('#rig'),
+        tomoe: $('#tomoe'), modelo: $('#katana-modelo')
+      };
+      Shinobi.el = el;
+      el.sharingan.classList.remove('clicable');
+      el.katana.classList.remove('clicable');
+      refrescarRaycaster();
+      precompilar();
+      configurarControles();
+      configurarArrastre();
+      requestAnimationFrame(bucleHud);
+      setTimeout(() => Shinobi.invocar('sharingan'), 700);
+    }
+
+    if (escena.hasLoaded) iniciar();
+    else escena.addEventListener('loaded', iniciar);
+  })();
+
+  /* =======================================================================
+     FASES 4-5 · MEDIAPIPE HANDS (HandLandmarker de @mediapipe/tasks-vision)
+     1. getUserMedia pide permiso y muestra la webcam.
+     2. HandLandmarker devuelve 21 puntos (landmarks) de la mano por fotograma.
+     3. Se clasifica el gesto contando dedos extendidos (con histéresis).
+     4. Estabilización: votación en ventana + confianza mínima + enfriamiento.
+     5. La palma (media de 5 puntos) mueve el objeto con filtro exponencial.
+     6. Con dos manos: la derecha hace los gestos y la izquierda sujeta la katana
+        (la mueve y la orienta hacia donde apuntan los dedos).
+     ======================================================================= */
+  window.Gestos = (() => {
+    const MP_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+    const MODELO = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+
+    const CFG = {
+      ventana: 8,          // nº de fotogramas que votan
+      mayoria: 0.75,       // % de votos necesarios para aceptar un gesto (6 de 8)
+      confianzaMin: 0.7,   // confianza mínima de MediaPipe para clasificar
+      enfriamiento: 900,   // ms mínimos entre dos acciones
+      olvido: 450,         // ms sin gesto para permitir repetir el mismo gesto
+      perdidaMano: 700,    // ms sin mano antes de devolver el objeto al centro
+      // Filtro One Euro: minCorte bajo = sin temblor en reposo; beta alto = sin retraso al moverse rápido
+      euroMano:   { minCorte: 1.0, beta: 3,   minCorteAng: 1.0, betaAng: 0.6 },
+      euroEspada: { minCorte: 1.2, beta: 4.5, minCorteAng: 1.4, betaAng: 0.9 },
+      hz: 25,              // análisis por segundo en el modo de reserva (en el worker va a la velocidad de la cámara)
+      manoGestos: 'derecha', // con dos manos: cuál hace los gestos ('derecha' o 'izquierda')
+      perdidaEspada: 300   // ms sin la segunda mano antes de soltar la katana
+    };
+    // Índices de MediaPipe: [nudillo MCP, articulación PIP, punta TIP]
+    const DEDOS = { indice: [5, 6, 8], corazon: [9, 10, 12], anular: [13, 14, 16], menique: [17, 18, 20] };
+    const UMBRAL_ON = 1.15, UMBRAL_OFF = 1.0;    // histéresis del ratio punta/articulación
+    const CONEXIONES = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+    const PUNTAS = new Set([4, 8, 12, 16, 20]);
+
+    const video = document.getElementById('webcam');
+    const lienzo = document.getElementById('landmarks');
+    const ctx = lienzo.getContext('2d');
+
+    let stream = null, rafId = 0, activa = false, cargando = false;
+    let ultimoTiempoVideo = -1, aspecto = 4 / 3, tUltimaDeteccion = 0, nManos = 0;
+    let fotogramas = 0, tFps = 0, fps = 0;
+
+    const extendido = { indice: false, corazon: false, anular: false, menique: false };
+    let historial = [], estable = 'ninguno', ultimoDisparado = null, tUltimoDisparo = 0, tNinguno = 0, tUltimaMano = 0;
+    let tUltimaEspada = 0;
+    const envolver = (a) => Math.atan2(Math.sin(a), Math.cos(a));   // ángulo en [-π, π]
+
+    /* ---- Filtro One Euro (Casiez et al., 2012) ----
+       Es un filtro paso bajo cuya frecuencia de corte crece con la velocidad:
+       · mano quieta  → corte bajo  → se eliminan los temblores
+       · mano rápida  → corte alto  → casi sin retraso
+       Es el filtro estándar para seguimiento de manos y punteros. */
+    class FiltroEuro {
+      constructor(minCorte, beta, corteDerivada = 1) {
+        this.minCorte = minCorte; this.beta = beta; this.corteD = corteDerivada;
+        this.reiniciar();
+      }
+      reiniciar() { this.x = null; this.dx = 0; this.t = 0; }
+      static alfa(corte, dt) { const tau = 1 / (2 * Math.PI * corte); return 1 / (1 + tau / dt); }
+      filtrar(valor, tMs) {
+        if (this.x === null) { this.x = valor; this.t = tMs; return valor; }
+        const dt = Math.max(0.001, (tMs - this.t) / 1000);
+        this.t = tMs;
+        const velocidad = (valor - this.x) / dt;
+        this.dx += FiltroEuro.alfa(this.corteD, dt) * (velocidad - this.dx);       // velocidad suavizada
+        const corte = this.minCorte + this.beta * Math.abs(this.dx);              // corte adaptativo
+        this.x += FiltroEuro.alfa(corte, dt) * (valor - this.x);
+        return this.x;
+      }
+    }
+    function crearFiltros(c) {
+      return { x: new FiltroEuro(c.minCorte, c.beta), y: new FiltroEuro(c.minCorte, c.beta),
+               ang: new FiltroEuro(c.minCorteAng, c.betaAng), angCont: null };
+    }
+    const filtroMano = crearFiltros(CFG.euroMano);
+    const filtroEspada = crearFiltros(CFG.euroEspada);
+    function reiniciarFiltros(f) { f.x.reiniciar(); f.y.reiniciar(); f.ang.reiniciar(); f.angCont = null; }
+    // Filtra posición y ángulo. El ángulo se "desenrolla" (sin salto de 180° a -180°) antes de filtrarlo.
+    function suavizar(f, lm, t) {
+      const c = centroPalma(lm), a = anguloMano(lm);
+      f.angCont = f.angCont === null ? a : f.angCont + envolver(a - f.angCont);
+      return { x: f.x.filtrar(c.x, t), y: f.y.filtrar(c.y, t), ang: f.ang.filtrar(f.angCont, t) };
+    }
+
+    function reiniciarEstado() {
+      historial = []; estable = 'ninguno'; ultimoDisparado = null; tNinguno = 0; tUltimaMano = 0;
+      reiniciarFiltros(filtroMano); reiniciarFiltros(filtroEspada); tUltimaEspada = 0; papeles = null;
+      Object.keys(extendido).forEach((k) => (extendido[k] = false));
+    }
+
+    /* ---- 1) Clasificación de un fotograma ---- */
+    function clasificar(lm) {
+      const p = (i) => ({ x: lm[i].x * aspecto, y: lm[i].y, z: lm[i].z * aspecto });
+      const d = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+      const muneca = p(0);
+      for (const [nombre, [, pip, tip]] of Object.entries(DEDOS)) {
+        // Un dedo estirado tiene la punta mucho más lejos de la muñeca que su articulación media
+        const ratio = d(muneca, p(tip)) / d(muneca, p(pip));
+        extendido[nombre] = extendido[nombre] ? ratio > UMBRAL_OFF : ratio > UMBRAL_ON;
+      }
+      const { indice, corazon, anular, menique } = extendido;
+      const n = indice + corazon + anular + menique;
+      if (n === 4) return 'abierta';
+      if (n === 0) return 'puno';
+      if (indice && corazon && !anular && !menique) return 'dos';
+      return 'ninguno';
+    }
+
+    /* ---- Utilidades de la mano ---- */
+    function centroPalma(lm) {
+      let x = 0, y = 0;
+      [0, 5, 9, 13, 17].forEach((i) => { x += lm[i].x; y += lm[i].y; });
+      return { x: 1 - x / 5, y: y / 5 };                 // x en espejo (la webcam frontal está invertida)
+    }
+    // Dirección muñeca → centro de los 4 nudillos, en pantalla. 0 = mano vertical, + = inclinada a la derecha.
+    // Usar los 4 nudillos (y no solo uno) da un ángulo más estable, abierta o cerrada.
+    function anguloMano(lm) {
+      const nx = (lm[5].x + lm[9].x + lm[13].x + lm[17].x) / 4;
+      const ny = (lm[5].y + lm[9].y + lm[13].y + lm[17].y) / 4;
+      return Math.atan2(lm[0].x - nx, -(ny - lm[0].y));
+    }
+
+    /* ---- 2) Reparto de papeles con dos manos ----
+       Al aparecer las dos manos: en la vista espejo tu mano derecha está a la derecha
+       de la pantalla, así que esa hace los gestos y la otra sujeta la katana.
+       Después cada mano conserva su papel por CONTINUIDAD (la que está más cerca de
+       donde estaba cada una en el fotograma anterior), así puedes cruzar los brazos
+       al dar un tajo sin que se intercambien. */
+    let papeles = null;                                   // { gestual: {x, y}, espada: {x, y} } del fotograma anterior
+    function repartirManos(res) {
+      const lista = res.landmarks || [];
+      const cats = res.handedness || res.handednesses || [];
+      const manos = lista.map((lm, i) => {
+        const c = centroPalma(lm);
+        return { lm, conf: (cats[i] && cats[i][0] && cats[i][0].score) || 1, x: c.x, y: c.y };
+      });
+      if (manos.length < 2) { papeles = null; return { gestual: manos[0] || null, espada: null }; }
+
+      const [a, b] = manos;
+      let gestual, espada;
+      if (papeles) {
+        const d = (m, p) => Math.hypot(m.x - p.x, m.y - p.y);
+        const mismoOrden = d(a, papeles.gestual) + d(b, papeles.espada);
+        const cruzado = d(b, papeles.gestual) + d(a, papeles.espada);
+        [gestual, espada] = mismoOrden <= cruzado ? [a, b] : [b, a];
+      } else {
+        const derecha = a.x > b.x ? a : b, izquierda = derecha === a ? b : a;
+        [gestual, espada] = CFG.manoGestos === 'derecha' ? [derecha, izquierda] : [izquierda, derecha];
+      }
+      papeles = { gestual: { x: gestual.x, y: gestual.y }, espada: { x: espada.x, y: espada.y } };
+      return { gestual, espada };
+    }
+
+    /* ---- 3) Estabilización, disparo de acciones y movimiento ---- */
+    function procesar(res, ahora) {
+      const { gestual, espada } = repartirManos(res);
+      nManos = (gestual ? 1 : 0) + (espada ? 1 : 0);
+      const confianza = gestual ? gestual.conf : 0;
+
+      // Segunda mano: solo actúa si la katana es el objeto activo
+      const usarEspada = !!espada && Shinobi.activo === 'katana';
+      if (usarEspada) {
+        tUltimaEspada = ahora;
+        const f = suavizar(filtroEspada, espada.lm, ahora);
+        Shinobi.moverKatanaConMano(f.x, f.y, f.ang);
+      } else if (ahora - tUltimaEspada > CFG.perdidaEspada) {
+        reiniciarFiltros(filtroEspada);
+        Shinobi.soltarKatana();
+      }
+
+      let crudo = 'ninguno';
+      if (gestual) {
+        tUltimaMano = ahora;
+        if (confianza >= CFG.confianzaMin) crudo = clasificar(gestual.lm);
+        if (!Shinobi.katanaEnMano) seguirMano(gestual.lm, ahora);   // si la otra mano lleva la katana, esta solo hace gestos
+      } else if (ahora - tUltimaMano > CFG.perdidaMano) {
+        reiniciarFiltros(filtroMano);
+        Shinobi.manoPerdida();
+      }
+
+      // Votación por mayoría en una ventana deslizante
+      historial.push(crudo);
+      if (historial.length > CFG.ventana) historial.shift();
+      const votos = {};
+      historial.forEach((g) => (votos[g] = (votos[g] || 0) + 1));
+      const [lider, nLider] = Object.entries(votos).sort((a, b) => b[1] - a[1])[0];
+      const ratio = nLider / CFG.ventana;
+      if (ratio >= CFG.mayoria) estable = lider;          // sin mayoría clara se mantiene el estado anterior
+
+      // Si no hay gesto durante un rato, se permite repetir el mismo gesto
+      if (estable === 'ninguno') {
+        if (!tNinguno) tNinguno = ahora;
+        if (ahora - tNinguno > CFG.olvido) ultimoDisparado = null;
+      } else tNinguno = 0;
+
+      // Disparo: gesto estable, distinto del último y fuera del enfriamiento
+      if (estable !== 'ninguno' && estable !== ultimoDisparado && ahora - tUltimoDisparo >= CFG.enfriamiento) {
+        ultimoDisparado = estable;
+        tUltimoDisparo = ahora;
+        Shinobi.accionGesto(estable);
+      }
+
+      dibujar(gestual, usarEspada ? espada : null);
+      Shinobi.hudGesto({ estable, lider, ratio, confianza, mano: !!gestual, segunda: usarEspada });
+      return { crudo, estable, lider, ratio, manos: nManos };
+    }
+
+    /* ---- 4) Movimiento suave del objeto con la palma (una sola mano) ---- */
+    function seguirMano(lm, ahora) {
+      const f = suavizar(filtroMano, lm, ahora);
+      Shinobi.moverConMano(f.x, f.y, envolver(f.ang));
+    }
+
+    /* ---- Dibujo de las manos sobre la vista previa (roja = gestos, dorada = katana) ---- */
+    function trazarMano(lm, color) {
+      const w = lienzo.width, h = lienzo.height;
+      ctx.lineWidth = 3; ctx.strokeStyle = color;
+      ctx.beginPath();
+      CONEXIONES.forEach(([a, b]) => { ctx.moveTo(lm[a].x * w, lm[a].y * h); ctx.lineTo(lm[b].x * w, lm[b].y * h); });
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      lm.forEach((p, i) => { const r = PUNTAS.has(i) ? 4.5 : 2.5; ctx.moveTo(p.x * w + r, p.y * h); ctx.arc(p.x * w, p.y * h, r, 0, Math.PI * 2); });
+      ctx.fill();
+    }
+    function dibujar(gestual, espada) {
+      ctx.clearRect(0, 0, lienzo.width, lienzo.height);
+      if (gestual) trazarMano(gestual.lm, 'rgba(255, 50, 50, 0.95)');
+      if (espada) trazarMano(espada.lm, 'rgba(255, 200, 97, 0.95)');
+    }
+
+    
+    function codigoWorker() {
+      let landmarker = null;
+      self.onmessage = async (e) => {
+        const m = e.data;
+        if (m.tipo === 'iniciar') {
+          try {
+            const { FilesetResolver, HandLandmarker } = await import(m.mpUrl + '/vision_bundle.mjs');
+            const fileset = await FilesetResolver.forVisionTasks(m.mpUrl + '/wasm');
+            const opciones = (delegate) => ({
+              baseOptions: { modelAssetPath: m.modelo, delegate },
+              runningMode: 'VIDEO', numHands: 2,
+              minHandDetectionConfidence: 0.6, minHandPresenceConfidence: 0.6, minTrackingConfidence: 0.5
+            });
+            let delegado = 'GPU';
+            try { landmarker = await HandLandmarker.createFromOptions(fileset, opciones('GPU')); }
+            catch (err) { delegado = 'CPU'; landmarker = await HandLandmarker.createFromOptions(fileset, opciones('CPU')); }
+            self.postMessage({ tipo: 'listo', delegado });
+          } catch (err) {
+            self.postMessage({ tipo: 'error', mensaje: String((err && err.message) || err) });
+          }
+        } else if (m.tipo === 'fotograma') {
+          let res = null;
+          try { res = landmarker.detectForVideo(m.imagen, m.t); } catch (err) { /* fotograma perdido */ }
+          m.imagen.close();
+          self.postMessage({
+            tipo: 'resultado', t: m.t,
+            landmarks: res ? res.landmarks : [],
+            handedness: res ? (res.handedness || res.handednesses || []) : []
+          });
+        }
+      };
+    }
+
+    let detector = null;          // { modo: 'worker', worker } o { modo: 'principal', landmarker }
+    let ocupado = false;          // el worker está analizando un fotograma
+    let enviados = 0, recibidos = 0;
+
+    function crearWorker() {
+      return new Promise((resolver, rechazar) => {
+        const url = URL.createObjectURL(new Blob([`(${codigoWorker.toString()})();`], { type: 'text/javascript' }));
+        const worker = new Worker(url);
+        const plazo = setTimeout(() => { worker.terminate(); rechazar(new Error('El worker no respondió')); }, 25000);
+        worker.onerror = (e) => { clearTimeout(plazo); worker.terminate(); rechazar(new Error(e.message || 'Error en el worker')); };
+        worker.onmessage = (e) => {
+          if (e.data.tipo === 'listo') {
+            clearTimeout(plazo);
+            worker.onmessage = alRecibirResultado;
+            // Ya en marcha: un error puntual no debe cerrar el worker, solo liberar el turno
+            worker.onerror = (ev) => { console.warn('[Shinobi] Aviso del worker:', ev.message); ocupado = false; };
+            resolver({ modo: 'worker', worker, delegado: e.data.delegado });
+          } else if (e.data.tipo === 'error') {
+            clearTimeout(plazo); worker.terminate(); rechazar(new Error(e.data.mensaje));
+          }
+        };
+        worker.postMessage({ tipo: 'iniciar', mpUrl: MP_URL, modelo: MODELO });
+      });
+    }
+
+    async function crearDetector() {
+      try {
+        return await crearWorker();
+      } catch (e) {
+        console.warn('[Shinobi] Worker no disponible, MediaPipe irá en el hilo principal:', e);
+        return { modo: 'principal', landmarker: await crearLandmarker(), delegado: 'hilo principal' };
+      }
+    }
+
+    function alRecibirResultado(e) {
+      recibidos++;
+      ocupado = false;
+      if (!activa || e.data.tipo !== 'resultado') return;
+      procesar(e.data, e.data.t);
+      contarFps(performance.now());
+    }
+
+    function contarFps(ahora) {
+      fotogramas++;
+      if (ahora - tFps > 1000) {
+        fps = Math.round(fotogramas * 1000 / (ahora - tFps)); fotogramas = 0; tFps = ahora;
+        const txt = nManos === 2 ? '2 manos detectadas' : nManos === 1 ? 'Mano detectada' : 'Cámara conectada';
+        Shinobi.estadoCamara(nManos ? 'mano' : 'on', `${txt} · ${fps} fps`);
+      }
+    }
+
+    /* ---- Bucle de detección ---- */
+    function bucle() {
+      rafId = requestAnimationFrame(bucle);
+      if (video.readyState < 2 || video.currentTime === ultimoTiempoVideo) return;
+      const ahora = performance.now();
+
+      if (detector.modo === 'worker') {
+        // Solo se envía un fotograma nuevo cuando el worker ha terminado el anterior (sin colas ni retraso acumulado)
+        if (ocupado) return;
+        ocupado = true;
+        ultimoTiempoVideo = video.currentTime;
+        createImageBitmap(video)
+          .then((imagen) => { enviados++; detector.worker.postMessage({ tipo: 'fotograma', imagen, t: ahora }, [imagen]); })
+          .catch(() => { ocupado = false; });
+        return;
+      }
+
+      // Modo clásico (reserva): análisis en el hilo principal, limitado a CFG.hz por segundo
+      if (ahora - tUltimaDeteccion < 1000 / CFG.hz) return;
+      tUltimaDeteccion = ahora;
+      ultimoTiempoVideo = video.currentTime;
+      procesar(detector.landmarker.detectForVideo(video, ahora), ahora);
+      contarFps(ahora);
+    }
+
+    /* ---- Modelo en el hilo principal (solo si el worker falla) ---- */
+    async function crearLandmarker() {
+      const { FilesetResolver, HandLandmarker } = await import(`${MP_URL}/vision_bundle.mjs`);
+      const fileset = await FilesetResolver.forVisionTasks(`${MP_URL}/wasm`);
+      const opciones = (delegate) => ({
+        baseOptions: { modelAssetPath: MODELO, delegate },
+        runningMode: 'VIDEO',
+        numHands: 2,
+        minHandDetectionConfidence: 0.6,
+        minHandPresenceConfidence: 0.6,
+        minTrackingConfidence: 0.5
+      });
+      try {
+        return await HandLandmarker.createFromOptions(fileset, opciones('GPU'));
+      } catch (e) {
+        console.warn('[Shinobi] GPU no disponible, se usa CPU:', e);
+        return await HandLandmarker.createFromOptions(fileset, opciones('CPU'));
+      }
+    }
+
+    function mensajeError(err) {
+      switch (err && err.name) {
+        case 'NotAllowedError':
+        case 'SecurityError': return 'Permiso denegado · revisa el icono de cámara de Chrome';
+        case 'NotFoundError':
+        case 'OverconstrainedError': return 'No se encontró ninguna cámara';
+        case 'NotReadableError': return 'La cámara está en uso por otra app';
+        default: return 'No se pudo cargar MediaPipe (¿sin conexión?)';
+      }
+    }
+
+    async function activar() {
+      if (activa || cargando) return;
+      if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        Shinobi.estadoCamara('error', 'Abre la página con Live Server');
+        Shinobi.toast('La cámara necesita http://127.0.0.1 (Live Server). Sigue con ratón y teclas 1 2 3.');
+        return;
+      }
+      cargando = true;
+      Shinobi.estadoCamara('cargando', 'Solicitando permiso de cámara…');
+      // Cámara y detector se preparan en paralelo para ahorrar tiempo
+      const pDetector = detector ? Promise.resolve(detector) : crearDetector();
+      pDetector.then((d) => (detector = d)).catch(() => {});
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { width: { ideal: 480 }, height: { ideal: 360 }, frameRate: { ideal: 30 }, facingMode: 'user' }, audio: false
+        });
+        video.srcObject = stream;
+        await video.play();
+        stream.getVideoTracks()[0].addEventListener('ended', () => { detener(); Shinobi.estadoCamara('error', 'La cámara se ha desconectado'); });
+        Shinobi.estadoCamara('cargando', 'Cargando MediaPipe Hands…');
+        detector = await pDetector;
+        ocupado = false;
+        lienzo.width = video.videoWidth || 640;
+        lienzo.height = video.videoHeight || 480;
+        aspecto = lienzo.width / lienzo.height;
+        reiniciarEstado();
+        Shinobi.manoPerdida();
+        activa = true;
+        tFps = performance.now(); fotogramas = 0;
+        Shinobi.estadoCamara('on', 'Cámara conectada');
+        Shinobi.toast(detector.modo === 'worker'
+          ? `Cámara lista · MediaPipe en hilo aparte (${detector.delegado})`
+          : 'Cámara lista · muestra tu mano');
+        console.info('[Shinobi] Detector:', detector.modo, detector.delegado);
+        bucle();
+      } catch (err) {
+        console.error('[Shinobi] Error de cámara/MediaPipe:', err);
+        detener();
+        const msg = mensajeError(err);
+        Shinobi.estadoCamara('error', msg);
+        Shinobi.toast(`${msg}. Puedes seguir con ratón y teclas 1 2 3.`);
+      } finally {
+        cargando = false;
+        if (!activa) $btn().disabled = false;
+      }
+    }
+    const $btn = () => document.getElementById('btn-camara');
+
+    function detener() {
+      cancelAnimationFrame(rafId);
+      if (stream) stream.getTracks().forEach((t) => t.stop());
+      stream = null;
+      video.srcObject = null;
+      activa = false;
+      ultimoTiempoVideo = -1;
+      ctx.clearRect(0, 0, lienzo.width, lienzo.height);
+      reiniciarEstado();
+      nManos = 0;
+      Shinobi.manoPerdida();
+      Shinobi.hudGesto({ estable: 'ninguno', lider: 'ninguno', ratio: 0, confianza: 0, mano: false, segunda: false });
+      document.getElementById('gesto-actual').textContent = '—';
+    }
+
+    function alternar() {
+      if (activa) { detener(); Shinobi.estadoCamara('off', 'Cámara desconectada'); }
+      else activar();
+    }
+
+    // procesar() y clasificar() se exponen para poder probar los gestos sin webcam
+    return { activar, detener, alternar, reiniciarEstado, procesar, clasificar, CFG, info: () => ({ modo: detector && detector.modo, delegado: detector && detector.delegado, fps, ocupado, enviados, recibidos }) };
+  })();
+  </script>
+</body>
+</html>
