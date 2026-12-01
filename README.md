@@ -38,4 +38,4 @@ La webcam solo funciona en `localhost`/`127.0.0.1` o HTTPS, así que no abras el
 En [`GUIA-EXPOSICION.md`](GUIA-EXPOSICION.md) está la explicación técnica completa y el guion de la demo.
 
 ---
-Marco Oliva Nieto · Proyecto académico. El Sharingan y las katanas son una recreación libre inspirada en *Naruto* y *One Piece*; no contiene material oficial.
+Marco Oliva Nieto · Proyecto. El Sharingan y las katanas son una recreación libre inspirada en *Naruto* y *One Piece*; no contiene material oficial.
